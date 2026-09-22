@@ -1,0 +1,14 @@
+{
+ "today": "2026-09-18",
+ "is_signal": true,
+ "closure_days": 3,
+ "resume": "2026-09-21",
+ "data_last": "2026-09-18",
+ "prev_trading": "2026-09-17",
+ "asof": "rehearsal",
+ "status": "REHEARSAL",
+ "pool_n": 777,
+ "source": "reconstructed",
+ "mode": "paper",
+ "note": "과거 데이터로 사후 재구성한 배관 점검 기록. 검정 표본이 아니다."
+}

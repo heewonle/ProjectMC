@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""REPORT.md 인용 수치 자동 대조.
+
+보고서 표에서 숫자를 뽑아 results/*.csv 의 실제 값과 맞춰본다.
+허용 오차 밖이면 [X]로 표시한다.
+"""
+import os, sys, re
+import numpy as np, pandas as pd
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import RESULTS
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REP = open(os.path.join(ROOT, "REPORT.md"), encoding="utf-8").read()
+OK, BAD = [], []
+
+
+def chk(label, reported, actual, tol=0.02, pct=False):
+    """reported/actual 비교. tol은 상대오차(절대값이 작으면 절대오차)."""
+    if actual is None or (isinstance(actual, float) and not np.isfinite(actual)):
+        BAD.append((label, reported, "계산불가"))
+        return
+    d = abs(reported - actual)
+    rel = d / max(abs(actual), 1e-9)
+    good = (rel <= tol) or (d <= (0.02 if pct else 0.005))
+    (OK if good else BAD).append((label, reported, actual))
+
+
+def csv(f):
+    return pd.read_csv(os.path.join(RESULTS, f))
+
+
+def main():
+    # ── §4.1 10만원 표 ───────────────────────────────────────────────
+    a = csv("answer_RVOL급증.csv").set_index("기법")
+    rows = re.findall(
+        r"\|\s*(?:\*\*)?(?:\[벤치\]\s*)?([A-Z]?\d?\.?\s*[^|]*?)(?:\*\*)?\s*\|\s*"
+        r"([\d,]+)\s*\|\s*(?:\*\*)?([\d,]+)(?:\*\*)?\s*\|\s*(?:\*\*)?([\d,]+)(?:\*\*)?\s*\|",
+        REP)
+    name_map = {
+        "KOSPI 지수 그냥 보유": "[벤치] KOSPI 지수 보유",
+        "KOSDAQ 지수 그냥 보유": "[벤치] KOSDAQ 지수 보유",
+        "D3. 급등주 종가베팅 (오버나이트)": "D3.급등주 종가베팅",
+        "D2. 종가베팅 (오버나이트)": "D2.종가베팅(오버나이트)",
+        "C3. 전일 급락주 반등": "C3.전일 급락주 반등(-10%↓)",
+        "B3. 갭하락 반등": "B3.갭하락 반등(-3%↓)",
+        "H5. VWAP 눌림목": "H5.VWAP 눌림목",
+        "B2. 갭상승 추격 + 손절3%": "B2.갭상승 추격+손절3%",
+        "H3. ORB + ATR손절 + 10R (논문 재현)": "H3.ORB+ATR손절+10R(논문식)",
+        "C1. 전일 급등주 추격": "C1.전일 급등주 추격(+15%↑)",
+        "D1. 시가매수-종가매도 (순수 장중)": "D1.시가매수-종가매도(장중)",
+        "A1. 변동성 돌파 K=0.5": "A1.변동성돌파 K=0.5",
+        "A4. 전일고가 돌파": "A4.전일고가 돌파",
+        "H1. ORB 개장60분 돌파": "H1.ORB 개장60분 돌파",
+    }
+    n = 0
+    for nm, y24, y25, y26 in rows:
+        key = name_map.get(nm.strip())
+        if not key or key not in a.index:
+            continue
+        n += 1
+        for col, v in (("2024년", y24), ("2025년", y25), ("2026년(9월까지)", y26)):
+            chk(f"§4.1 {key} {col}", float(v.replace(",", "")), float(a.loc[key, col]), tol=0.01)
+    print(f"§4.1 10만원 표: {n}개 기법 × 3개년 대조")
+
+    # ── §5.2 휴장 전략 ───────────────────────────────────────────────
+    cs = csv("closure_strategies.csv").set_index("전략")
+    for lab, key in (("금요일만", "금요일만 (기존)"), ("휴장 2일 이상", "휴장 2일 이상"),
+                     ("휴장 3일 이상", "휴장 3일 이상")):
+        m = re.search(r"\|\s*(?:\*\*)?" + re.escape(lab) +
+                      r"(?:\*\*)?\s*\|\s*([\d.]+)회\s*\|\s*\+([\d.]+)%\s*\|\s*"
+                      r"(?:\*\*)?\+([\d.]+)(?:\*\*)?\s*\|\s*([\d.]+)%\s*\|\s*"
+                      r"(?:\*\*)?\+([\d.]+)%(?:\*\*)?\s*\|\s*-([\d.]+)%", REP)
+        if not m:
+            BAD.append((f"§5.2 {lab}", "표 파싱 실패", "-")); continue
+        cnt, avg, t, wr, ann, mdd = map(float, m.groups())
+        r = cs.loc[key]
+        chk(f"§5.2 {lab} 연매매", cnt, r["연평균횟수"], tol=0.01)
+        chk(f"§5.2 {lab} 평균", avg / 100, r["평균"], tol=0.03)
+        chk(f"§5.2 {lab} t값", t, r["t값"], tol=0.01)
+        chk(f"§5.2 {lab} 승률", wr / 100, r["승률"], tol=0.01)
+        chk(f"§5.2 {lab} 연환산", ann / 100, r["연환산"], tol=0.02)
+        chk(f"§5.2 {lab} MDD", -mdd / 100, r["MDD"], tol=0.02)
+
+    # ── §5.3(1) 위약검정 ─────────────────────────────────────────────
+    pl = csv("friday_final_placebo.csv").set_index("매수요일")
+    m = re.search(r"\| 1회 평균 \| ([-+][\d.]+)% \| ([-+][\d.]+)% \| ([-+][\d.]+)% \| "
+                  r"([-+][\d.]+)% \| \*\*([-+][\d.]+)%\*\* \|", REP)
+    if m:
+        for k, v in zip(["월", "화", "수", "목", "금"], map(float, m.groups())):
+            chk(f"§5.3(1) {k} 평균", v / 100, pl.loc[k, "평균"], tol=0.03)
+    m = re.search(r"\| t값 \| ([-+][\d.]+) \| ([-+][\d.]+) \| ([-+][\d.]+) \| "
+                  r"([-+][\d.]+) \| \*\*([-+][\d.]+)\*\* \|", REP)
+    if m:
+        for k, v in zip(["월", "화", "수", "목", "금"], map(float, m.groups())):
+            chk(f"§5.3(1) {k} t값", v, pl.loc[k, "t값"], tol=0.02)
+
+    # ── §5.3(4) 전진분석 ─────────────────────────────────────────────
+    pk = csv("walkforward_picks.csv").set_index("연도")
+    for y, n_, t, r in re.findall(r"\| (20\d\d) \| 금 · 상위(\d+) \| \+([\d.]+) \| "
+                                  r"\*?\*?\+([\d.]+)%\*?\*? \|", REP):
+        row = pk.loc[int(y)]
+        chk(f"§5.3(4) {y} 종목수", float(n_), float(row["선택종목수"]), tol=0)
+        chk(f"§5.3(4) {y} 학습t", float(t), row["학습t"], tol=0.01)
+        chk(f"§5.3(4) {y} 표본외", float(r) / 100, row["표본외_연수익"], tol=0.02)
+    sm = csv("walkforward_summary.csv")
+    for lab, key in (("WF-0 고정규칙 (사후 지식 사용)", "WF-0"),
+                     ("WF-B 요일까지 실시간 재적합", "WF-B")):
+        m = re.search(r"\|\s*(?:\*\*)?" + re.escape(lab) +
+                      r"(?:\*\*)?\s*\|\s*(?:\*\*)?\+([\d.]+)%(?:\*\*)?\s*\|\s*"
+                      r"(?:\*\*)?\+([\d.]+)(?:\*\*)?\s*\|\s*(?:\*\*)?\+([\d.]+)%(?:\*\*)?"
+                      r"\s*\|\s*-([\d.]+)%", REP)
+        if not m:
+            BAD.append((f"§5.3(4) {key}", "표 파싱 실패", "-")); continue
+        avg, t, ann, mdd = map(float, m.groups())
+        r = sm[sm["방식"].str.startswith(key)].iloc[0]
+        chk(f"§5.3(4) {key} 평균", avg / 100, r["평균"], tol=0.03)
+        chk(f"§5.3(4) {key} t값", t, r["t값"], tol=0.01)
+        chk(f"§5.3(4) {key} 연환산", ann / 100, r["연환산"], tol=0.02)
+
+    # ── §5.3(5) 격자 ─────────────────────────────────────────────────
+    g1 = csv("friday_grid_rvolwin.csv").set_index("RVOL윈도")
+    for win, *vals in re.findall(r"\| (\d+)일 \| \+([\d.]+) \| \+([\d.]+) \| \+([\d.]+) "
+                                 r"\| \+([\d.]+) \| \+([\d.]+) \|", REP):
+        key = f"{win}일"
+        if key not in g1.index:
+            continue
+        for col, v in zip(["상위3", "상위5", "상위10", "상위15", "상위20"], vals):
+            chk(f"§5.3(5) RVOL{key} {col}", float(v), g1.loc[key, col], tol=0.02)
+
+    # ── §6.3 한미 비교 ───────────────────────────────────────────────
+    cm = csv("crossmarket_compare.csv").set_index("시장")
+    m = re.search(r"\| 월~목 평균 \| \+([\d.]+)% \| -([\d.]+)% \|", REP)
+    if m:
+        chk("§6.3 한국 나머지평균", float(m.group(1)) / 100, cm.loc["한국", "나머지평균"], tol=0.03)
+        chk("§6.3 미국 나머지평균", -float(m.group(2)) / 100, cm.loc["미국", "나머지평균"], tol=0.03)
+    m = re.search(r"\| \*\*금요일 프리미엄\*\* \| \*\*\+([\d.]+)%p\*\* \| \*\*\+([\d.]+)%p\*\* \|", REP)
+    if m:
+        chk("§6.3 한국 프리미엄", float(m.group(1)) / 100, cm.loc["한국", "차이"], tol=0.05)
+        chk("§6.3 미국 프리미엄", float(m.group(2)) / 100, cm.loc["미국", "차이"], tol=0.05)
+
+    # ── §6.2(3) 통합회귀 ─────────────────────────────────────────────
+    pu = csv("puzzle_unified.csv").set_index("시장")
+    for mk, tag in (("한국", r"한국 \(n=[\d,]+\)"), ("미국", r"미국 \(n=[\d,]+\)")):
+        m = re.search(r"\| " + tag + r" \| ([-+][\d.]+)%p \(t=([-+][\d.]+)\) \| "
+                      r"\*\*\+([\d.]+)%p \(t=\+([\d.]+)\)\*\* \| "
+                      r"\+([\d.]+)%p \(t=\+([\d.]+)\) \|", REP)
+        if not m:
+            BAD.append((f"§6.2(3) {mk}", "표 파싱 실패", "-")); continue
+        b2, t2, b3, t3, b5, t5 = map(float, m.groups())
+        r = pu.loc[mk]
+        chk(f"§6.2(3) {mk} b2", b2 / 100, r["주말"], tol=0.05)
+        chk(f"§6.2(3) {mk} t2", t2, r["t2"], tol=0.03)
+        chk(f"§6.2(3) {mk} b3", b3 / 100, r["당일등락×주말"], tol=0.05)
+        chk(f"§6.2(3) {mk} t3", t3, r["t3"], tol=0.03)
+        chk(f"§6.2(3) {mk} b5", b5 / 100, r["logRVOL×주말"], tol=0.05)
+        chk(f"§6.2(3) {mk} t5", t5, r["t5"], tol=0.03)
+
+    # ── §6.2(4) 의외성 ───────────────────────────────────────────────
+    su = csv("attention_surprise.csv").set_index("직전4일")
+    for lab, key in (("직전 하락", "직전 하락"), ("조용 \\(의외성 최대\\)", "조용 (의외성↑)"),
+                     ("완만 상승", "완만 상승"), ("이미 급등 중", "이미 급등 중")):
+        m = re.search(r"\|\s*(?:\*\*)?" + lab + r"(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)%p",
+                      REP)
+        if m and key in su.index:
+            chk(f"§6.2(4) {key}", float(m.group(1)) / 100, su.loc[key, "프리미엄"], tol=0.05)
+
+    # ── §5.6 순위 × 휴장일수 ─────────────────────────────────────────
+    rp = csv("rank_closure_profile.csv").set_index("조건")
+    for lab, key in ((r"휴장 3일 \(표준 주말\)", "휴장 3일"), ("휴장 4일", "휴장 4일"),
+                     ("휴장 5일", "휴장 5일")):
+        m = re.search(r"\|\s*" + lab + r"\s*\|\s*(\d+)\s*\|\s*(?:\*\*)?([-+][\d.]+)%"
+                      r"(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|"
+                      r"\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|", REP)
+        if m and key in rp.index:
+            r = rp.loc[key]
+            chk(f"§5.6 {key} 매매일", float(m.group(1)), r["매매일"], tol=0.001)
+            for i, cc in enumerate(("상위1~3", "상위4~10", "상위11~20"), start=2):
+                chk(f"§5.6 {key} {cc}", float(m.group(i)) / 100, r[cc], tol=0.05)
+
+    rs = csv("rank_closure_slots.csv").set_index("조건")
+    for lab, key in (("휴장 3일", "휴장 3일"), ("휴장 4일 이상", "휴장 4일 이상")):
+        m = re.search(r"\|\s*" + lab + r"\s*\|\s*(\d+)\s*\|\s*(?:\*\*)?([-+][\d.]+)%"
+                      r"\s*\(t=(?:\*\*)?([\d.]+)(?:\*\*)?\)(?:\*\*)?\s*\|"
+                      r"\s*(?:\*\*)?([-+][\d.]+)%\s*\(t=([\d.]+)\)(?:\*\*)?\s*\|"
+                      r"\s*(?:\*\*)?([-+][\d.]+)%\s*\(t=([\d.]+)\)(?:\*\*)?\s*\|", REP)
+        if m and key in rs.index:
+            r = rs.loc[key]
+            chk(f"§5.6 {key} 매매일수", float(m.group(1)), r["매매일"], tol=0.001)
+            for gi, k in ((2, 3), (4, 10), (6, 20)):
+                chk(f"§5.6 {key} {k}종목", float(m.group(gi)) / 100, r[f"{k}종목_평균"], tol=0.05)
+                chk(f"§5.6 {key} {k}종목 t", float(m.group(gi + 1)), r[f"{k}종목_t"], tol=0.03)
+
+    # ── 결과 출력 ────────────────────────────────────────────────────
+    print()
+    print("=" * 78)
+    print(f"■ 대조 결과 — 일치 {len(OK)}건 / 불일치 {len(BAD)}건")
+    print("=" * 78)
+    if BAD:
+        for lab, rep, act in BAD:
+            a_ = f"{act:.4f}" if isinstance(act, float) else act
+            r_ = f"{rep:.4f}" if isinstance(rep, float) else rep
+            print(f"  [X] {lab:38s} 보고서 {r_:>12s}  실제 {a_:>12s}")
+    else:
+        print("  전부 일치")
+    return OK, BAD
+
+
+if __name__ == "__main__":
+    main()

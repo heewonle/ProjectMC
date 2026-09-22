@@ -1,0 +1,283 @@
+# -*- coding: utf-8 -*-
+"""전진검증 모듈 자체검정 — '고쳤다'는 말이 코드와 맞는지 실제로 돌려서 확인한다.
+
+이 파일이 존재하는 이유: 패치가 조용히 실패해도 아무도 모른다. 실제로
+pick.py 의 스냅샷 날짜 가드는 "추가했다"고 기록된 뒤에도 적용되지 않은 채
+남아 있었다. 치환 대상 문자열이 안 맞아 no-op 이 됐는데 확인을 안 했다.
+
+각 검정은 '주장'을 실행 가능한 형태로 못 박는다.
+
+  python src/live/selftest.py
+"""
+import os, sys, json, subprocess, datetime as _dt
+import numpy as np, pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, HERE)
+
+import krx_calendar as cal
+import source
+import pick
+import settle as settle_mod
+from engine import TAX, FEE_BUY, FEE_SELL
+from run_regime import RVOL_WIN, MIN_PRICE, MIN_VAL, MIN_VALMA
+from frictions import limit_up
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append((name, detail))
+    mark = "OK" if cond else "XX"
+    print(f"  [{mark}] {name}" + (f"  — {detail}" if detail else ""))
+
+
+# ── 1. 달력 ──────────────────────────────────────────────────────────
+def t_calendar():
+    print("")
+    print("■ 1. KRX 달력")
+    got = cal.signal(_dt.date(2026, 9, 23))
+    check("9/23 매매일, 휴장 5일, 재개 9/28",
+          got == (True, 5, _dt.date(2026, 9, 28)), str(got))
+    check("추석 9/24·9/25 휴장",
+          not cal.is_trading_day(_dt.date(2026, 9, 24))
+          and not cal.is_trading_day(_dt.date(2026, 9, 25)))
+    check("9/28(월) 개장 — 대체공휴일 아님", cal.is_trading_day(_dt.date(2026, 9, 28)))
+    try:
+        cal.is_trading_day(_dt.date(2028, 3, 1))
+        check("미등록 연도는 예외를 낸다", False, "예외가 안 났다")
+    except ValueError:
+        check("미등록 연도는 예외를 낸다", True)
+
+
+# ── 2. 출처 분류 ─────────────────────────────────────────────────────
+def t_classify():
+    print("")
+    print("■ 2. 스냅샷 출처 분류 (15:20 동시호가 경계)")
+    # (a) asof 만 있을 때 (과거 기록 호환)
+    cases = [("2026-09-23T15:19:59+09:00", "2026-09-23", "realtime"),
+             ("2026-09-23T15:20:00+09:00", "2026-09-23", "late"),
+             ("2026-09-23T17:40:00+09:00", "2026-09-23", "late"),
+             ("2026-09-22T20:20:22+09:00", "2026-09-23", "stale"),
+             (None, "2026-09-23", "unknown")]
+    for asof, day, want in cases:
+        got = pick.classify(asof, day)
+        label = str(asof)[:19] if asof else "None"
+        check(f"asof만 {label} -> {want}", got == want, f"got={got}")
+
+    # (b) run_at 이 있으면 시간 게이트는 우리 시계로 건다
+    D = "2026-09-23"
+    run15 = "2026-09-23T15:10:00+09:00"
+    run1525 = "2026-09-23T15:25:00+09:00"
+    cases2 = [
+        ("2026-09-23T15:09:30+09:00", run15, "realtime", "장중 수집 + 당일 자료"),
+        ("2026-09-23T09:05:00+09:00", run15, "realtime", "자료가 뒤처져도 당일이면 통과"),
+        ("2026-09-22T20:20:22+09:00", run15, "stale", "자료가 어제 것이면 제외"),
+        ("2026-09-23T15:24:00+09:00", run1525, "late", "15:20 이후 수집"),
+        ("2026-09-23T15:09:30+09:00", "2026-09-22T15:10:00+09:00", "stale",
+         "매매일 아닌 날에 실행"),
+        (None, run15, "stale", "자료 시각이 없으면 제외"),
+    ]
+    for asof, run_at, want, label in cases2:
+        got = pick.classify(asof, D, run_at)
+        check(f"run_at {label} -> {want}", got == want, f"got={got}")
+    lg = pick.lag_minutes("2026-09-23T15:00:00+09:00", "2026-09-23T15:10:00+09:00")
+    check("지연 계산 10분", lg == 10, f"got={lg}")
+    check("지연 계산 실패 시 None", pick.lag_minutes(None, run15) is None)
+
+
+# ── 3. 일봉 소스가 백테스트와 같은가 ─────────────────────────────────
+def t_source():
+    print("")
+    print("■ 3. 일봉 소스 = 백테스트 소스")
+    from run_regime import load_clean
+    full = load_clean()
+    lo, hi = pd.Timestamp("2026-08-20"), pd.Timestamp("2026-09-18")
+    a = full[(full["date"] >= lo) & (full["date"] <= hi)]
+    b = source.recent(hi, lookback_days=29)
+    b = b[b["date"] >= lo]
+    ka = a.groupby("code")["close"].sum().round(4)
+    kb = b.groupby("code")["close"].sum().round(4)
+    check("동일 구간 정제 결과 일치", ka.equals(kb.reindex(ka.index)),
+          f"load_clean {len(a):,}행 vs source.recent {len(b):,}행")
+    return full
+
+
+# ── 4. 선정 규칙이 백테스트 패널을 재현하는가 ────────────────────────
+def t_selection(full):
+    print("")
+    print("■ 4. 선정 규칙 = 백테스트 panel()  (가장 중요한 검정)")
+    from run_friday_final import panel
+    c = panel(full)
+    bd = pd.Timestamp("2026-09-18")
+    want = c[c["date"] == bd].sort_values("rk")["code"].tolist()[:20]
+
+    # 라이브 경로를 그대로 쓰되, '스냅샷' 자리에 당일 전체 거래대금을 넣는다
+    d = source.recent(bd, lookback_days=90)
+    g = d.groupby("code", sort=False)
+    d["val"] = d["close"] * d["volume"]
+    d["val_ma"] = g["val"].transform(
+        lambda s: s.rolling(RVOL_WIN, min_periods=RVOL_WIN).mean().shift(1))
+    d["span"] = g["date"].transform(lambda s: (s - s.shift(RVOL_WIN)).dt.days)
+    d["p_close"] = g["close"].shift(1)
+    x = d[d["date"] == bd].copy()
+    x["rvol"] = x["val"] / x["val_ma"]
+    x = x[(x["close"] >= MIN_PRICE) & (x["val"] >= MIN_VAL) &
+          (x["val_ma"] >= MIN_VALMA) & x["rvol"].notna() & (x["span"] <= 34)]
+    x["lu"] = limit_up(x["p_close"].values, x["close"].values, x["date"].values, "KOSPI")
+    got = x[~x["lu"]].sort_values("rvol", ascending=False)["code"].tolist()[:20]
+    hit = sum(1 for a, b in zip(got, want) if a == b)
+    check("상위20 종목·순서 완전 일치", got == want, f"일치 {hit}/20")
+    return c
+
+
+# ── 5. 정수주 배분 ───────────────────────────────────────────────────
+def t_qty():
+    print("")
+    print("■ 5. 10만원 정수주 배분 = 백테스트 cash_sim")
+    check("SLIP 이 백테스트 가정과 같다", pick.SLIP == 0.0005, f"SLIP={pick.SLIP}")
+    check("SLOTS=3, INIT_CASH=100,000",
+          pick.SLOTS == 3 and pick.INIT_CASH == 100_000,
+          f"{pick.SLOTS}, {pick.INIT_CASH}")
+    # pick.select() 가 쓰는 식과 cash_sim 의 식이 같은지 값으로 확인
+    per = pick.INIT_CASH / pick.SLOTS
+    for px, want in ((3645, 9), (12960, 2), (6330, 5), (47300, 0), (1202, 27)):
+        got = int(per // (px * (1 + pick.SLIP) * (1 + FEE_BUY)))
+        check(f"{px:,}원 -> {got}주", got == want, f"기대 {want}")
+
+
+# ── 6. 정산 수익식 ───────────────────────────────────────────────────
+def t_netret():
+    print("")
+    print("■ 6. 정산 수익식 = run_closure.net()")
+    from run_closure import net as bt_net
+    x = pd.DataFrame(dict(date=[pd.Timestamp("2026-09-18")] * 3,
+                          close=[4945.0, 14100.0, 3930.0],
+                          n_open=[5100.0, 14130.0, 3930.0]))
+    want = bt_net(x)
+    got = settle_mod.net_ret(x["close"], x["n_open"], 2026).values
+    check("세 종목 순수익 일치", np.allclose(want, got),
+          f"max diff {np.abs(want - got).max():.2e}")
+    check("2026 세율 0.20% 적용", TAX[2026] == 0.0020, str(TAX[2026]))
+
+
+# ── 7. 사전등록 덮어쓰기 방지 ────────────────────────────────────────
+def t_prereg(tmp):
+    print("")
+    print("■ 7. 사전등록 덮어쓰기 방지")
+    real = os.path.join(ROOT, "results", "live", "prereg_20260923.json")
+    if not os.path.exists(real):
+        check("사전등록 파일 존재", False, "results/live/prereg_20260923.json 없음")
+        return
+    jp = os.path.join(tmp, "prereg_20260923.json")
+    j = json.load(open(real, encoding="utf-8"))
+    j["point"] = -0.0099
+    j["hash"] = "deadbeefdeadbeef"
+    json.dump(j, open(jp, "w", encoding="utf-8"), ensure_ascii=False)
+    env = dict(os.environ, PROJECTMC_LIVE_DIR=tmp, PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "prereg.py"), "2026-09-23"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env=env, cwd=ROOT)
+    out = r.stdout or ""
+    check("불일치를 탐지한다", "불일치" in out)
+    check("덮어쓰지 않는다", "덮어쓰지 않았다" in out)
+    after = json.load(open(jp, encoding="utf-8"))
+    check("파일이 그대로다", after["hash"] == "deadbeefdeadbeef", after["hash"])
+
+
+# ── 8. 리포트 게이팅 ─────────────────────────────────────────────────
+def t_report(tmp):
+    print("")
+    print("■ 8. 리포트가 비적격 기록을 검정에서 뺀다")
+    d = os.path.join(tmp, "rep")
+    os.makedirs(d, exist_ok=True)
+    recs = [("20260904", "paper", "realtime"), ("20260828", "paper", "reconstructed"),
+            ("20260821", "paper", "late"), ("20260814", "live", "stale")]
+    for tag, mode, src in recs:
+        j = dict(tag=tag, mode=mode, source=src, buy_date=f"2026-{tag[4:6]}-{tag[6:]}",
+                 resume="2026-09-07", closure_days=3,
+                 model_mean=0.003, model_mean_all=0.003)
+        json.dump(j, open(os.path.join(d, f"settle_{tag}.json"), "w", encoding="utf-8"),
+                  ensure_ascii=False)
+        pd.DataFrame(dict(code=["000000"], rank=[1], qty=[1],
+                          model_net=[0.003], traded=[True])).to_csv(
+            os.path.join(d, f"settle_{tag}.csv"), index=False, encoding="utf-8-sig")
+    env = dict(os.environ, PROJECTMC_LIVE_DIR=d, PYTHONIOENCODING="utf-8")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "report.py")],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env=env, cwd=ROOT)
+    out = r.stdout or ""
+    check("4건 전부 표에 보인다",
+          all(t in out for t in ("reconstructed", "late", "stale", "realtime")))
+    check("검정 표본은 realtime 1건만", "실시간 1회 / 재구성·불명 3회" in out,
+          next((l.strip() for l in out.split("\n") if "실시간" in l), "(줄 없음)"))
+    check("자산 추이에 모의 1회만", "[모의 1회]" in out and "[모의 4회]" not in out)
+
+
+# ── 9. 갱신 기대 거래일 ──────────────────────────────────────────────
+def t_expected_last():
+    print("")
+    print("■ 9. 갱신 후 기대 최신 거래일 (장 마감 전/후 구분)")
+    import refresh
+    D = _dt.date
+    cases = [(D(2026, 9, 22), 17, D(2026, 9, 22), "거래일 마감 후 -> 오늘"),
+             (D(2026, 9, 22), 10, D(2026, 9, 21), "거래일 마감 전 -> 직전"),
+             (D(2026, 9, 23), 17, D(2026, 9, 23), "매매일 마감 후 -> 오늘"),
+             (D(2026, 9, 26), 17, D(2026, 9, 23), "토요일 -> 연휴 직전 거래일"),
+             (D(2026, 9, 28), 10, D(2026, 9, 23), "재개일 장중 -> 연휴 직전")]
+    for day, hh, want, label in cases:
+        got = refresh.expected_last(day, hh)
+        check(f"{label}", got == want, f"{day} {hh}시 -> {got} (기대 {want})")
+
+
+# ── 10. baseline 이 전일까지만 쓰는가 ────────────────────────────────
+def t_baseline():
+    print("")
+    print("■ 10. baseline() 은 전일까지만 쓴다 (오늘 봉이 있어도 RVOL 불변)")
+    last = source.last_date()
+    base, data_last, prev = pick.baseline(_dt.date(2026, 9, 23))
+    check("기준 전일 = 2026-09-22", prev == _dt.date(2026, 9, 22), str(prev))
+    check("data_last 는 파일 최신일", str(data_last) == str(last), f"{data_last} vs {last}")
+    # 9/22 봉이 파일에 있어도 val_ma 는 9/22까지의 20일 평균이어야 한다
+    d = source.recent(prev, lookback_days=90)
+    check("baseline 구간이 전일을 넘지 않는다", d["date"].max().date() <= prev,
+          str(d["date"].max().date()))
+    check("경고 조건은 '부족할 때'만", not (str(data_last) < str(prev)),
+          f"data_last={data_last} prev={prev}")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    import tempfile, shutil
+    tmp = tempfile.mkdtemp(prefix="pmc_selftest_")
+    try:
+        print("=" * 78)
+        print("■ 전진검증 자체검정")
+        print("=" * 78)
+        t_calendar()
+        t_classify()
+        full = t_source()
+        t_selection(full)
+        t_qty()
+        t_netret()
+        t_prereg(tmp)
+        t_report(tmp)
+        t_expected_last()
+        t_baseline()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("")
+    print("=" * 78)
+    print(f"■ 결과 — 통과 {len(PASS)}건 / 실패 {len(FAIL)}건")
+    print("=" * 78)
+    for name, detail in FAIL:
+        print(f"  [XX] {name}  {detail}")
+    if not FAIL:
+        print("  전부 통과")
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

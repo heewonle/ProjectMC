@@ -1,0 +1,19 @@
+# 수집 데이터 (1GB 넘음 — src/fetch_*.py 로 재생성 가능)
+data/
+
+# 파이썬
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# 백업·임시
+*.bak
+*.tmp
+~$*
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

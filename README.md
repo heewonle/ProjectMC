@@ -1,0 +1,139 @@
+# ProjectMC — 단타 매매기법 효용성 검증
+
+KOSPI/KOSDAQ 가격 데이터로 단타(데이트레이딩) 기법 25종의 수익성을 검증한다.
+주 검증 구간은 2024~2026년, 장기 검정은 2015~2026년(12개년), 대조 시장은 미국 전 종목(5,073개).
+상장폐지 종목을 편입해 생존편향을 보정했고, 거래비용은 호가단위·시장충격·미체결까지 실측했다.
+
+**결과와 해석은 [REPORT.md](REPORT.md) 참조.** (이전 판본: `docs/REPORT_v8_archive.md`)
+
+## 실행 순서
+
+```bash
+python src/fetch_universe.py    # KOSPI/KOSDAQ 보통주 목록 (네이버)
+python src/fetch_daily.py       # 전 종목 일봉 2023-06 ~ 2026-09  (~3분)
+python src/fetch_delisted.py    # 상장폐지 84종목 일봉 (생존편향 보정)
+python src/clean.py             # 상폐 편입 + 거래정지일/OHLC 모순 행 제거
+python src/screen.py            # 일별 매매 후보 유니버스 생성
+python src/fetch_hourly.py      # 후보 종목 60분봉 (Yahoo)      (~3분, 106MB)
+python src/hourly_prep.py       # 장중 테이블 + 일봉 대조 QA
+
+python src/run_all.py           # 일봉 기법: 엣지 측정 + 10만원 시뮬레이션
+python src/run_hourly.py        # 60분봉 기법 + 시간대별 수익 분해
+python src/sensitivity.py       # 슬리피지 민감도 + 연도별 분해
+python src/benchmarks.py        # KOSPI/KOSDAQ/개별주 buy&hold
+python src/answer_table.py RVOL급증        # 핵심 답 표
+python src/answer_table.py 거래대금상위    # 대조군
+```
+
+후속 검정 (2차 개정):
+
+```bash
+python src/fetch_multires.py    # 5/15/30분봉 (최근 60일 한정)
+python src/run_multires.py      # 봉 해상도 민감도 — ORB가 5분봉에서도 지는가
+python src/fetch_history.py     # 장기 일봉 2015~2026 (~5분, 612만 행)
+python src/run_regime.py        # 레짐 의존성 — 12개년 수익 구조
+python src/frictions.py         # 체결 마찰 실측 (호가단위·시장충격·미체결)
+python src/run_frictions.py     # 실측 마찰 적용 재계산
+python src/run_overnight.py     # 오버나이트 12년 검정 (체결 제약 포함)
+python src/run_overnight_decomp.py   # 프리미엄 원인 분해
+
+python src/run_friday.py        # 금요일 효과 — 가설 판별 (경과시간/선정/꼬리/상쇄)
+python src/run_friday_intraday.py    # 룩어헤드 결정적 검정 (15:00까지 정보만)
+python src/run_friday_final.py  # 최종 검정 — 위약·표본외·연도별·10만원
+python src/run_walkforward.py   # 전진분석 — 요일 선택까지 매년 재적합
+python src/run_friday_grid.py   # 파라미터 격자 + 실행 시점(15:00 vs 종가)
+python src/fetch_us.py          # 미국 전 종목 일봉 (~3분, 221MB)
+python src/run_crossmarket.py   # 타 시장 재현 — 한국 vs 미국
+python src/run_causal.py        # 인과 규명 — 스필오버/지수/개인비중/시간/추세
+python src/run_closure.py       # 일반화 — 요일이 아니라 휴장 길이
+python src/run_puzzle.py        # 수수께끼 — RVOL 상호작용의 정체
+python src/run_attention.py     # 주목도 가설 검정 (신선도·의외성·감쇠)
+python src/figures.py           # results/figs/*.png (14종)
+python src/verify_report.py     # 보고서 수치 ↔ CSV 자동 대조
+```
+
+> **주의:** `run_friday_final.panel()`에 시장 거래일 달력 필터가 내장되어 있다(§3 함정 6).
+> 이 필터를 빼면 '휴장이 긴 날' 전략의 연환산이 +19.9% → +92.9%로 부풀려진다.
+
+네트워크가 필요한 단계는 `fetch_*`, `benchmarks`, `figures`뿐이다. 이후 단계는 로컬 데이터로 재실행된다.
+
+**상장폐지 목록만 예외다.** `data/external/delisted_codes.csv`는 KRX KIND에서 브라우저로 1회 수집한 것이다(KIND는 JS 기반 anti-bot이라 requests로는 표 내용이 오지 않는다). 기간을 넓히려면 KIND의 `delcompany.do?method=searchDelCompanySub` 페이지를 브라우저로 열어 표를 다시 추출해야 한다. KIND 내부 companyId에 `0`을 붙이면 6자리 종목코드가 된다.
+
+## 모듈
+
+| 파일 | 역할 |
+|---|---|
+| `common.py` | HTTP 세션·재시도·경로 |
+| `clean.py` | 상폐 종목 편입 + **거래정지일 제거** — 이 단계를 건너뛰면 RVOL이 발산해 결과가 무의미해진다 |
+| `screen.py` | D-1 정보만으로 매매일 D의 후보 확정 (룩어헤드 차단) |
+| `engine.py` | 10만원 현실 시뮬레이터 (정수 주, 수수료·거래세·슬리피지) |
+| `engine_ratio.py` | 비율 기반 시뮬레이터 (자본제약 제거 → 기법 순수 엣지) |
+| `strategies_daily.py` | 일봉 기법 19종 신호 |
+| `hourly_strategies.py` | 60분봉 기법 6종 + **가격 스케일 정합화** + VWAP 룩어헤드 차단 |
+| `answer_table.py` | "10만원 → 1년 뒤" 표 생성 |
+| `fetch_delisted.py` | 상폐 종목 일봉 — 네이버는 상폐 후에도 과거 일봉을 준다 |
+| `run_multires.py` | 5/15/30/60분봉 ORB 비교 (레인지 길이 효과 / 탐지 정밀도 효과 분리) |
+| `run_regime.py` | 2015~2026 연도별 오버나이트·장중 분해 |
+| `run_overnight.py` | 종가베팅 12년 검정 — **상한가 미체결 제약 포함** |
+| `frictions.py` | KRX 호가가격단위·가격제한폭. 슬리피지를 가정이 아닌 실측으로 |
+| `run_frictions.py` | 체결 방식별 마찰 — 동시호가는 스프레드 0, 대신 미체결 위험 |
+| `run_overnight_decomp.py` | 오버나이트 프리미엄을 요인별로 분해 |
+| `run_friday.py` | 금요일 효과 가설 판별 — 경과시간 / 선정편향 / 꼬리 / 상쇄 |
+| `run_friday_intraday.py` | **룩어헤드 결정적 검정** — 60분봉으로 15:00까지 정보만 써서 재현 |
+| `run_friday_final.py` | 최종 검정 + 10만원 시뮬레이션 |
+| `run_friday_robust.py` | 반증 시도 모음 (R1은 전략 자체를 바꿔버린 실패한 검정 — 기록용) |
+| `run_walkforward.py` | **전진분석** — 요일 선택까지 매년 재적합. 9/9 표본외 흑자 |
+| `run_friday_grid.py` | 파라미터 격자 + **실행 시점** — 종가 동시호가 체결이 필수임을 보임 |
+| `fetch_us.py` | 미국 보통주 목록(NASDAQ Trader) + Yahoo 일봉 |
+| `run_crossmarket.py` | 한국 vs 미국 요일 패턴 비교 |
+| `run_causal.py` | **인과 규명** — 글로벌 스필오버·지수·개인비중·휴장시간·소멸추세 검정 |
+| `run_closure.py` | 일반화된 규칙 + **시장 달력 교차검증**(종목별 미거래일 오인 제거) |
+| `run_puzzle.py` | 수요누적·리스크프리미엄·모멘텀·가격제한폭 가설 검정 |
+| `verify_report.py` | **REPORT.md 인용 수치 ↔ results/*.csv 자동 대조** (143건) |
+| `run_attention.py` | 주목도 가설 검정 — '의외성' 예측이 반대로 나옴 |
+
+## 산출물
+
+```
+data/raw/daily/daily.parquet          일봉 원본 (195만 행)
+data/raw/daily/delisted_daily.parquet 상폐 84종목 (47,267 행)
+data/raw/daily/daily_long.parquet     장기 일봉 2015~2026 (612만 행)
+data/raw/daily/us_daily.parquet       미국 전 종목 2015~2026 (1,144만 행)
+data/raw/hourly/hourly.parquet        60분봉 (883만 행)
+data/raw/hourly/bars_{5,15,30}m.parquet  분봉 (최근 60일)
+data/external/delisted_codes.csv      KIND 상폐 목록 (브라우저 수집)
+data/interim/daily_clean.parquet      정제·통합 일봉
+data/interim/candidates.parquet       일별 매매 후보
+results/answer_*.csv                  핵심 답 표
+results/ratio_results.csv             기법별 엣지 (비용 전/후)
+results/cash_results.csv              10만원 시뮬레이션
+results/hourly_results.csv            장중 기법
+results/multires_*.csv                봉 해상도 민감도
+results/regime.csv                    12개년 수익 구조
+results/overnight_longrun.csv         오버나이트 12년 검정 (체결가능/미체결무시)
+results/frictions_*.csv               실측 마찰 적용 결과
+results/decomp_*.csv                  프리미엄 요인 분해
+results/friday_*.csv                  금요일 효과 (위약검정·연도별·자산곡선·격자)
+results/walkforward_*.csv             전진분석 (선택내역·연도별·격자)
+results/crossmarket_*.csv             한국 vs 미국 재현
+results/causal_*.csv                  인과 검정 (스필오버·지수·개인비중·추세)
+results/closure_*.csv                 휴장일수 일반화 전략
+results/puzzle_*.csv                  수수께끼 검정 (RVOL·거래량·반전·방향·한미비교)
+results/attention_*.csv               주목도 검정 (신선도·의외성·2차원)
+results/sensitivity_slippage.csv      슬리피지 민감도
+results/puzzle_rvol_fillable.csv      RVOL별 비례도 (상한가 제외 — 보고서 §6.2(2))
+results/figs/*.png                    그림 14종
+```
+
+## 주의
+
+- 본 저장소는 **과거 데이터 기반 통계 분석**이며 투자 권유가 아니다.
+- 생존편향은 2024~2026년분 상폐 84종목을 편입해 보정했다(영향 0.01%p 미만). **2015~2023년 구간은 미보정** (REPORT.md §6).
+- 네이버·Yahoo 비공식 API에 의존한다. 스키마가 바뀌면 `fetch_*` 수정이 필요하다.
+- **결론 요약:** 검증한 25개 단타 기법 중 실전 체결 제약까지 반영하면 살아남는 것이 없다. 장중 기법은 구조적으로(장중 기대수익 음수, 12/12개년), 매일 하는 오버나이트 기법은 수익의 56.8%가 매수 불가능한 상한가 종목에서 나오기 때문이다.
+- **단 하나의 예외**는 §4.11~4.16의 휴장 프리미엄 규칙이다 — 휴장이 긴 날(주말·연휴 전날)의 종가 매수 → 재개일 시가 매도. 12개년 전부 양수, 연 19.9%. 전진분석(9/9 표본외 흑자), 파라미터 격자(20개 조합 전부 유의), 미국 시장 재현(+0.35%p)을 통과했다.
+- **인과는 규명됐다(§4.15·4.17·4.18): '금요일 효과'라는 것은 없다.** 휴장일수를 통제하면 요일 효과가 사라지고, 그 '시간'조차 진짜 변수가 아니다 — 주말이 갭을 키우는 것은 **크게 오른 종목에 한해서**이고(교차항 한국 +2.17%p t=7.4, 미국 +1.17%p t=4.4), 평범한 종목은 주말이 오히려 불리하다.
+- **작동 원리는 '주목도'가 아니라 '추세 증폭'이다.** 주목도 가설의 핵심 예측(의외성이 클수록 커야 한다)이 정반대로 나왔다 — 조용하다 튄 종목(+0.56%p)보다 **이미 오르던 종목(+1.11%p)** 이 크고, 직전에 빠지던 종목은 음수(-1.15%p).
+- 기각된 가설 8개: 미국장 스필오버 · 지수 수준 현상 · 개인 비중 · 미해소 수요 누적 · 주말 리스크 프리미엄 · 달력시간 모멘텀 · 가격제한폭 · 의외성(주목도).
+- **네이버 검색량은 Client ID 발급이 필요하다** (developers.naver.com, 무료). 공개 AJAX·뉴스 총건수·종목토론방은 전부 막혀 있다.
+- 다만 두 조건에 의존한다: **종가 동시호가 가격을 정확히 받아야 하고**(30분 일찍 사면 엣지 소멸), **한국의 오버나이트 기저선이 양수여야 한다**(미국은 음수라 같은 프리미엄이 있어도 수익 불가).
