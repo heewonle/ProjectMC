@@ -1,0 +1,297 @@
+# -*- coding: utf-8 -*-
+"""무인 실행 진입점 — Windows 작업 스케줄러가 부른다.
+
+Claude 예약 작업은 첫 Bash 호출에서 권한 승인을 기다리다 멈춘다(2026-09-22 실제
+발생). OS 스케줄러가 파이썬을 직접 부르면 그 과정이 없다.
+
+  python src/live/auto.py refresh          # 일봉 갱신 + 자체검정   (평일 17:10)
+  python src/live/auto.py pick             # 매매일이면 선정        (평일 15:10)
+  python src/live/auto.py settle           # 미정산 기록 정산       (평일 09:15)
+  python src/live/auto.py status           # 상태 요약
+  python src/live/auto.py live 2026-10-02  # 그 날을 실전으로 지정
+  python src/live/auto.py order            # 주문지 + 체결 기록 템플릿
+
+매매일 판정·정산 대상 판정을 **스크립트가 스스로** 한다. 그래서 평일마다
+같은 시각에 돌려도 되고, 할 일이 없으면 조용히 끝난다.
+
+실전/모의는 results/live/live_dates.txt 로 가른다. 거기 적힌 날만 --live 로
+돌고 주문지가 나온다. 적지 않으면 모의다. **주문은 사람이 낸다** — 자동 주문은
+하지 않는다. 체결가 기록도 사람이 한다. T1(체결 충실도)의 유일한 입력이라
+정확해야 하기 때문이다.
+
+모든 실행은 results/live/auto.log 에 남는다. 실패해도 예외를 밖으로 던지지
+않는다 — 스케줄러가 오류 창을 띄우면 다음 실행이 막히기 때문이다.
+"""
+import os, sys, glob, json, subprocess, datetime as _dt
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, HERE)
+
+import krx_calendar as cal
+import source
+
+LOG = os.path.join(source.LIVE, "auto.log")
+LIVE_DATES = os.path.join(source.LIVE, "live_dates.txt")
+PY = sys.executable
+KST = _dt.timezone(_dt.timedelta(hours=9))
+AUCTION = (15, 20)          # 종가 동시호가 시작
+NL = chr(10)
+
+
+def live_dates():
+    """실전으로 돌릴 매매일 목록. 파일에 한 줄씩 YYYY-MM-DD."""
+    if not os.path.exists(LIVE_DATES):
+        return set()
+    out = set()
+    for ln in open(LIVE_DATES, encoding="utf-8"):
+        ln = ln.split("#")[0].strip()
+        if ln:
+            out.add(ln)
+    return out
+
+
+def log(msg):
+    ts = _dt.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{ts}] {msg}"
+    print(line)
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line + NL)
+    except Exception:
+        pass
+
+
+def run(args, label):
+    """하위 스크립트 실행. 예외를 밖으로 던지지 않는다."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    try:
+        r = subprocess.run([PY] + args, cwd=ROOT, env=env, capture_output=True,
+                           text=True, encoding="utf-8", timeout=1800)
+    except Exception as e:
+        log(f"{label} 실행 실패: {type(e).__name__} {e}")
+        return None
+    out = (r.stdout or "") + (r.stderr or "")
+    for ln in out.strip().split(NL):
+        if ln.strip():
+            log("  | " + ln.rstrip())
+    if r.returncode != 0:
+        log(f"{label} 비정상 종료 (code {r.returncode})")
+    return out
+
+
+def cmd_refresh():
+    today = _dt.datetime.now(KST).date()
+    if not cal.is_trading_day(today):
+        log("refresh: 휴장일 — 건너뜀")
+        return
+    if _dt.datetime.now(KST).hour < 16:
+        log("refresh: 16시 전이라 당일 봉이 미완성 — 건너뜀")
+        return
+    log("refresh: 일봉 증분 갱신 시작")
+    run([os.path.join(HERE, "refresh.py"), "45"], "refresh")
+    log("refresh: 자체검정")
+    out = run([os.path.join(HERE, "selftest.py")], "selftest") or ""
+    if "실패 0건" not in out:
+        log("!! 자체검정 실패 — 다음 매매를 보류할 것")
+
+
+def cmd_pick():
+    now = _dt.datetime.now(KST)
+    today = now.date()
+    hit, ndays, nxt = cal.signal(today)
+    if not hit:
+        log(f"pick: 오늘({today})은 매매일이 아님 (휴장 {ndays}일) — 건너뜀")
+        return
+    if (now.hour, now.minute) >= AUCTION:
+        log(f"pick: 이미 {now:%H:%M} — 동시호가({AUCTION[0]}:{AUCTION[1]:02d}) "
+            f"이후라 표본으로 쓸 수 없다. 그래도 기록은 남긴다.")
+    tag = str(today).replace("-", "")
+    jp = os.path.join(source.LIVE, f"select_{tag}.json")
+    if os.path.exists(jp):
+        try:
+            prev = json.load(open(jp, encoding="utf-8"))
+            if prev.get("source") == "realtime":
+                log("pick: 오늘 이미 realtime 기록이 있다 — 건너뜀")
+                return
+        except Exception:
+            pass
+    is_live = str(today) in live_dates()
+    log(f"pick: 매매일 — 휴장 {ndays}일, 재개 {nxt}  "
+        f"[{'실전' if is_live else '모의'}]")
+    run([os.path.join(HERE, "prereg.py"), str(today)], "prereg")
+    args = [os.path.join(HERE, "pick.py")] + (["--live"] if is_live else [])
+    run(args, "pick")
+    if is_live:
+        cmd_order()
+
+
+def cmd_settle():
+    """재개일이 지난 select 기록을 찾아 정산한다."""
+    today = _dt.datetime.now(KST).date()
+    done = {os.path.basename(p)[7:15]
+            for p in glob.glob(os.path.join(source.LIVE, "settle_*.json"))}
+    todo = []
+    for p in sorted(glob.glob(os.path.join(source.LIVE, "select_*.json"))):
+        tag = os.path.basename(p)[7:15]
+        if tag in done:
+            continue
+        try:
+            j = json.load(open(p, encoding="utf-8"))
+            if not j.get("is_signal"):
+                continue
+            res = j.get("resume")
+            if not res:
+                continue
+            rd = _dt.date.fromisoformat(res)
+            if rd < today or (rd == today and _dt.datetime.now(KST).hour >= 9):
+                todo.append(tag)
+        except Exception:
+            continue
+    if not todo:
+        log("settle: 정산할 기록 없음")
+        return
+    for tag in todo:
+        log(f"settle: {tag} 정산")
+        run([os.path.join(HERE, "settle.py"), tag], "settle")
+    log("settle: 누적 리포트")
+    run([os.path.join(HERE, "report.py")], "report")
+
+
+def cmd_live():
+    """날짜를 실전 목록에 넣거나 뺀다.  auto.py live 2026-10-02 [--off]"""
+    args = [a for a in sys.argv[2:] if not a.startswith("--")]
+    off = "--off" in sys.argv
+    cur = live_dates()
+    if not args:
+        print("실전 지정일:", ", ".join(sorted(cur)) if cur else "(없음)")
+        return
+    d = _dt.date.fromisoformat(args[0])
+    if off:
+        cur.discard(str(d))
+    else:
+        hit, nd, nxt = cal.signal(d)
+        if not hit:
+            print(f"{d}는 매매일이 아니다 (휴장 {nd}일).")
+            return
+        cur.add(str(d))
+    with open(LIVE_DATES, "w", encoding="utf-8") as f:
+        f.write("# 실전으로 돌릴 매매일. 여기 없는 날은 모의로 돈다." + NL)
+        for x in sorted(cur):
+            f.write(x + NL)
+    print(("제거: " if off else "실전 지정: ") + str(d))
+    print("현재 목록:", ", ".join(sorted(cur)) if cur else "(없음)")
+
+
+def cmd_order():
+    """선정 결과를 주문지로 출력하고 체결가 기록 템플릿을 만든다."""
+    import pandas as pd
+    args = [a for a in sys.argv[2:] if not a.startswith("--")]
+    today = _dt.date.fromisoformat(args[0]) if args else _dt.datetime.now(KST).date()
+    tag = str(today).replace("-", "")
+    cp = os.path.join(source.LIVE, f"select_{tag}.csv")
+    if not os.path.exists(cp):
+        print(f"{today} 선정 기록이 없다. 먼저 pick 을 돌릴 것.")
+        return
+    pool = pd.read_csv(cp, dtype={"code": str})
+    pool["code"] = pool["code"].str.zfill(6)
+    buy = pool[pool["qty"] > 0].sort_values("rank")
+    meta = json.load(open(os.path.join(source.LIVE, f"select_{tag}.json"),
+                          encoding="utf-8"))
+    hit, nd, nxt = cal.signal(today)
+
+    print()
+    print("=" * 66)
+    print(f"■ 주문지  {today}  (휴장 {nd}일 → 재개 {nxt})")
+    print("=" * 66)
+    print("  매수: 15:20~15:30 동시호가에 **시장가(MOC)**")
+    print("  매도: 재개일 시초가에 **시장가(MOO)** 로 전량")
+    print()
+    print(f"  {'종목':<16s}{'코드':<9s}{'수량':>5s}{'현재가':>10s}{'개략금액':>11s}")
+    print("  " + "-" * 54)
+    tot = 0
+    for _, r in buy.iterrows():
+        amt = int(r["qty"] * r["price"])
+        tot += amt
+        print(f"  {str(r['name'])[:15]:<16s}{r['code']:<9s}"
+              f"{int(r['qty']):>5d}{r['price']:>10,.0f}{amt:>11,d}")
+    print("  " + "-" * 54)
+    print(f"  {'합계':<16s}{'':<9s}{'':>5s}{'':>10s}{tot:>11,d}")
+    print(f"  (가용 100,000원 / 기록 출처 {meta.get('source')})")
+
+    fp = os.path.join(source.LIVE, f"fills_{tag}.csv")
+    if os.path.exists(fp):
+        print()
+        print(f"  체결 기록 파일이 이미 있다: {fp}")
+    else:
+        with open(fp, "w", encoding="utf-8-sig") as f:
+            f.write("code,buy_fill,sell_fill,qty" + NL)
+            for _, r in buy.iterrows():
+                f.write(f"{r['code']},,,{int(r['qty'])}" + NL)
+        print()
+        print(f"  체결 기록 템플릿: {fp}")
+    print("  → 매수 후 buy_fill, 재개일 매도 후 sell_fill 을 채울 것.")
+    print("     이 두 값이 T1(체결 충실도)의 유일한 입력이다.")
+
+
+def cmd_status():
+    now = _dt.datetime.now(KST)
+    print(f"현재 KST {now:%Y-%m-%d %H:%M} ({'월화수목금토일'[now.weekday()]})")
+    print(f"로컬 일봉 최신: {source.last_date()}")
+    lv = live_dates()
+    print("실전 지정일:", ", ".join(sorted(lv)) if lv else "(없음 — 전부 모의)")
+    print()
+    print("향후 매매일 (휴장 2일 이상 직전):")
+    d, n = now.date(), 0
+    while n < 6:
+        if d.year not in cal.COVERED:
+            print(f"  (… {d.year}년 달력 미등록)")
+            break
+        if cal.is_trading_day(d):
+            hit, nd, nxt = cal.signal(d)
+            if hit:
+                mark = "  <- 오늘" if d == now.date() else ""
+                kind = " [실전]" if str(d) in lv else ""
+                print(f"  {d} ({'월화수목금'[d.weekday()]})  휴장 {nd}일 "
+                      f"→ 재개 {nxt}{kind}{mark}")
+                n += 1
+        d += _dt.timedelta(days=1)
+    print()
+    sel = sorted(glob.glob(os.path.join(source.LIVE, "select_*.json")))
+    st = {os.path.basename(p)[7:15]
+          for p in glob.glob(os.path.join(source.LIVE, "settle_*.json"))}
+    print(f"선정 기록 {len(sel)}건 / 정산 {len(st)}건")
+    for p in sel[-5:]:
+        j = json.load(open(p, encoding="utf-8"))
+        tag = os.path.basename(p)[7:15]
+        print(f"  {j.get('today')}  [{j.get('mode')}/{j.get('source')}]  "
+              f"{'정산됨' if tag in st else '미정산'}")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    cmd = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
+    fns = dict(refresh=cmd_refresh, pick=cmd_pick, settle=cmd_settle,
+               status=cmd_status, live=cmd_live, order=cmd_order)
+    if cmd not in fns:
+        print("사용법: python src/live/auto.py "
+              "[refresh|pick|settle|status|live|order]")
+        return 1
+    quiet = cmd in ("status", "live", "order")
+    if not quiet:
+        log(f"=== {cmd} 시작 ===")
+    try:
+        fns[cmd]()
+    except Exception as e:
+        log(f"!! {cmd} 예외: {type(e).__name__} {e}")
+        import traceback
+        for ln in traceback.format_exc().strip().split(NL):
+            log("  | " + ln)
+    if not quiet:
+        log(f"=== {cmd} 끝 ===")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
