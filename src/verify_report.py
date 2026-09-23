@@ -381,6 +381,42 @@ def main():
     if n_nr < 5:
         BAD.append(("§4.9 rho 대조 건수", n_nr, ">=5"))
 
+    # ── §5.8 대안 탐색 ───────────────────────────────────────────────
+    S58 = sect("### 5.8")
+    ff = csv("factors_full.csv").set_index("전략")
+    n_f = 0
+    for key in ff.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*([-+][\d.]+)\s*\|\s*"
+                      r"([-+][\d.]+)%\s*\|", S58)
+        if not m:
+            continue
+        chk(f"§5.8 {key} 월평균", float(m.group(1)) / 100, ff.loc[key, "월평균"], tol=0.05)
+        chk(f"§5.8 {key} t", float(m.group(2)), ff.loc[key, "t값"], tol=0.03)
+        chk(f"§5.8 {key} 연환산", float(m.group(3)) / 100, ff.loc[key, "연환산"], tol=0.06)
+        n_f += 1
+    if n_f < 6:
+        BAD.append(("§5.8 팩터 대조 건수", n_f, ">=6"))
+
+    pc = csv("portfolio_combo.csv").set_index("전략")
+    n_p = 0
+    for key in pc.index:
+        short = key.split(". ", 1)[-1].split(" (")[0]
+        pat = re.escape(short).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?[A-D]\.\s*" + pat + r"[^|]*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*([\d.]+)%\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)(?:\*\*)?\s*\|", S58)
+        if not m:
+            continue
+        chk(f"§5.8 {short} 연환산", float(m.group(1)) / 100, pc.loc[key, "연환산"], tol=0.05)
+        chk(f"§5.8 {short} 연변동성", float(m.group(2)) / 100,
+            pc.loc[key, "연변동성"], tol=0.05)
+        chk(f"§5.8 {short} 샤프", float(m.group(3)), pc.loc[key, "샤프"], tol=0.05)
+        n_p += 1
+    if n_p < 3:
+        BAD.append(("§5.8 조합 대조 건수", n_p, ">=3"))
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
