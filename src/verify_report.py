@@ -217,6 +217,63 @@ def main():
             chk(f"§4.5 비용단계 {lab}", float(m.group(1)) / 100, cs.loc[lab, "회당"], tol=0.05)
             chk(f"§4.5 비용단계 {lab} t", float(m.group(2)), cs.loc[lab, "t값"], tol=0.03)
 
+    # ── §4.7 장중 복합신호 ───────────────────────────────────────────
+    # 전진 복합 표 (선별 / 회당 / t / 도달률)
+    wf = csv("intraday_combo_wf.csv").set_index("신호")
+    alias = {"목표전략 적합 상위20": "목표전략 순수익 적합 상위20",
+             "종가수익률 적합 상위10": "종가수익률 적합 상위10",
+             "선별 없음": "선별 없음 (전체 평균)",
+             "+3% 도달확률 적합 상위3": "+3% 도달확률 적합 상위3"}
+    for shown, key in alias.items():
+        if key not in wf.index:
+            BAD.append((f"§4.7 {shown}", "행없음", key)); continue
+        pat = re.escape(shown).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)(?:\*\*)?"
+                      r"\s*\|\s*(?:\*\*)?([\d.]+)%(?:\*\*)?\s*\|", REP)
+        if not m:
+            BAD.append((f"§4.7 {shown}", "표없음", "REPORT")); continue
+        r = wf.loc[key]
+        chk(f"§4.7 {shown} 회당", float(m.group(1)) / 100, r["회당"], tol=0.05)
+        chk(f"§4.7 {shown} t", float(m.group(2)), r["t값"], tol=0.03)
+        chk(f"§4.7 {shown} 도달률", float(m.group(3)) / 100, r["도달률"], tol=0.05)
+
+    # 부분예지 rho 표 (rho / 상위3 회당)
+    # 리포트의 rho 표를 줄 단위로 읽어 CSV 와 맞춘다. 표에 쓴 rho 가 CSV 격자에
+    # 없으면 대조 자체가 불가능하므로 조용히 넘기지 않고 BAD 로 남긴다.
+    rh = csv("intraday_ceiling_rho.csv")
+    rh = rh[rh["종목수"] == 3].set_index("rho")
+    line = re.compile(r"^\|\s*(?:\*\*)?(\d\.\d+)(?:\*\*)?\s*(?:\*\([^)]*\)\*)?\s*\|"
+                      r"\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|")
+    n_rho = 0
+    for ln in REP.split("\n"):
+        m = line.match(ln.strip())
+        if not m:
+            continue
+        rho = float(m.group(1))
+        idx = [r for r in rh.index if abs(r - rho) < 1e-9]
+        if not idx:
+            BAD.append((f"§4.7 rho={rho:g} 격자없음", rho, "CSV에 없음"))
+            continue
+        chk(f"§4.7 rho={rho:g} 상위3", float(m.group(2)) / 100,
+            rh.loc[idx[0], "회당"], tol=0.05)
+        n_rho += 1
+    if n_rho < 5:
+        BAD.append(("§4.7 rho 표 대조 건수", n_rho, ">=5"))
+
+    # 진입시각별 기저선·도달률
+    wb = csv("intraday_window_base.csv").set_index("진입")
+    for h in ("10:00", "12:00", "14:00"):
+        if h not in wb.index:
+            continue
+        m = re.search(r"\|\s*" + h.replace(":", r"\:") + r"\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*(?:\*\*)?([\d.]+)%(?:\*\*)?\s*\|", REP)
+        if m:
+            chk(f"§4.7 진입{h} 기저선", float(m.group(1)) / 100,
+                wb.loc[h, "기저선"], tol=0.05)
+            chk(f"§4.7 진입{h} 도달률", float(m.group(2)) / 100,
+                wb.loc[h, "도달률"], tol=0.05)
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
