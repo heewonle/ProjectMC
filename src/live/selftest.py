@@ -377,17 +377,22 @@ def t_track(tmp):
             _, al = _tr.cmd_evaluate(quiet=True)
             return [a[1][0] for a in al], os.path.exists(_tr.ALERT)
 
-        k, f = setup(+0.0025)
-        check("부활 조건이면 울린다", k == ["부활"] and f, f"{k} file={f}")
-        k, f = setup(-0.0025)
-        check("사망 조건이면 울린다", k == ["사망"] and f, f"{k} file={f}")
-        k, f = setup(+0.0002)
-        check("애매하면 울리지 않는다  (t 문턱 2.86)", k == [] and not f, f"{k} file={f}")
-        k, f = setup(+0.0025, n=30)
-        check("표본 60일 미만이면 울리지 않는다", k == [] and not f, f"{k} file={f}")
-        setup(+0.0025)
+        # 판정은 MILESTONES(21/60/120)에 도달했을 때만 한다.
+        k, f = setup(+0.0025, n=60)
+        check("판정시점(60일) 부활 조건이면 울린다", k == ["부활"] and f, f"{k} file={f}")
+        k, f = setup(-0.0025, n=60)
+        check("판정시점(60일) 사망 조건이면 울린다", k == ["사망"] and f, f"{k} file={f}")
+        k, f = setup(+0.0002, n=60)
+        check("판정시점이어도 애매하면 안 울린다", k == [] and not f, f"{k} file={f}")
+        # 시간축 다중검정 방지 — 판정 시점 '사이'에서는 아무리 좋아도 안 울린다
+        k, f = setup(+0.0040, n=70)
+        check("판정시점 사이(70일)면 강한 신호여도 안 울린다",
+              k == [] and not f, f"{k} file={f}")
+        k, f = setup(+0.0040, n=35)
+        check("판정시점 사이(35일)면 안 울린다", k == [] and not f, f"{k} file={f}")
+        setup(+0.0025, n=60)
         before = os.path.exists(_tr.ALERT)
-        k, f = setup(+0.0002)
+        k, f = setup(+0.0002, n=60)
         check("조건이 풀리면 알림을 거둔다", before and not f, f"{before} -> {f}")
     finally:
         if env_old is None:

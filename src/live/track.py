@@ -49,33 +49,45 @@ ALERT = os.path.join(LIVE, "ALERT.md")
 # ────────────────────────────────────────────────────────────────────────
 # 사전등록 기준 — **여기를 나중에 고치면 검정이 무효다**
 # ────────────────────────────────────────────────────────────────────────
+# 판정 시점을 **미리 정한다**. 매일 평가하면서 '처음 넘는 순간' 알리면
+# 그건 시간축 다중검정이다 — 21일간 매일 재면 우연히 한 번은 넘는다.
+# 그래서 표본이 이 값에 **도달했을 때만** 판정한다.
+MILESTONES = [21, 60, 120]          # 약 1개월 / 3개월 / 6개월
+
 CRITERIA = {
     "closure": dict(
         name="휴장 프리미엄",
         status="실전 검증 중",
         backtest="회당 +0.34%, t=5.93, 연 55회 (2015~2026)",
-        # T1~T3 은 prereg.py 가 매 매매일 같은 값으로 박는다.
+        # T1~T3 은 수익률이 아니라 체결가 이탈·순위 중첩을 잰다. 분산이 작아
+        # 적은 표본으로도 판정된다 — 표적을 T1~T3 로 바꾼 이유가 이것이다.
         gate=[
             ("T1 체결충실도", "실전 5회 이상 & 왕복 체결이탈 <= 0.10%p"),
             ("T2 선정재현성", "realtime 5회 이상 & 상위3 중첩 >= 2/3"),
             ("T3 추적오차",   "매매 9회 이상 & |누적 추적오차| <= 0.20%p"),
         ],
+        milestones=[(5, "T1·T2 판정 (10/2 시작 시 10/30, 약 4주)"),
+                    (9, "T3 판정 (약 12월 중순)")],
         pass_msg="백테스트 가정이 실거래에서 성립했다. 자금 증액을 검토할 수 있다.",
     ),
     "intraday3": dict(
         name="장중 복합신호 당일 +3%",
         status="기각됨 — 전진 반증 추적",
         backtest="전진 표본외 상위3 회당 -0.457% (t=-2.66), 표본내 상한 rho 0.0371",
-        # 되살리려면 넘어야 하는 문턱. 60여 변형을 뒤졌으므로 t 문턱도 그만큼.
-        n_min=60,
+        n_min=MILESTONES[0],
         t_revive=math.sqrt(2 * math.log(60)),     # = 2.86
         t_kill=-math.sqrt(2 * math.log(60)),
         gate=[
-            ("부활", f"매매 60일 이상 & 일별 평균 > 0 & t >= 2.86"),
-            ("사망", f"매매 60일 이상 & 일별 평균 < 0 & t <= -2.86"),
+            ("부활", "표본이 판정시점에 도달 & 일별 평균 > 0 & t >= +2.86"),
+            ("사망", "표본이 판정시점에 도달 & 일별 평균 < 0 & t <= -2.86"),
         ],
+        milestones=[(n, f"{n}일 판정") for n in MILESTONES],
         pass_msg="기각을 뒤집는 표본외 증거다. 재검토할 것.",
         kill_msg="전진 표본에서도 확정적으로 음수다. 추적을 끝내도 된다.",
+        # 1개월로는 수익률 판정이 불가능하다. 숨기지 말고 같이 낸다.
+        note=("일별 표준편차가 1.65% 라 1개월(21일)에 t>=2.86 을 넘으려면 "
+              "일별 +1.03%(연 +1,223%)가 필요하다. 그런 전략은 없다. "
+              "1개월 수치는 **참고용**이고 판정이 아니다."),
     ),
 }
 
@@ -228,17 +240,56 @@ def eval_intraday3():
         return dict(key="intraday3", n=n, alert=None,
                     msg=f"표본외 {n}일 (동결 {cut} 이후). 판정까지 {c['n_min']}일 필요")
     s = oos["net"]
-    m, t = s.mean(), tstat(s)
-    msg = (f"표본외 {n}일 / 회당 {m*100:+.4f}% / t {t:+.2f} "
-           f"(부활 t>=+{c['t_revive']:.2f}, 사망 t<={c['t_kill']:.2f})")
-    alert = None
-    if n >= c["n_min"]:
+    m, t, sd = s.mean(), tstat(s), s.std()
+    hit = float(oos["hit"].mean()) if "hit" in oos else float("nan")
+    nxt = next((x for x in MILESTONES if x > n), None)
+    msg = (f"표본외 {n}일 / 회당 {m*100:+.4f}% / t {t:+.2f} / "
+           f"+3% 도달률 {hit*100:.1f}%")
+
+    # **판정은 미리 정한 시점에서만** 한다. 매일 재면서 '처음 넘는 순간'
+    # 알리면 시간축 다중검정이다 — 21일간 매일 재면 우연히 넘는 날이 생긴다.
+    alert, decided = None, (n in MILESTONES)
+    if decided:
         if m > 0 and t >= c["t_revive"]:
             alert = ("부활", c["pass_msg"])
         elif m < 0 and t <= c["t_kill"]:
             alert = ("사망", c["kill_msg"])
-    return dict(key="intraday3", n=n, msg=msg, alert=alert,
-                mean=float(m), t=float(t))
+        else:
+            msg += f"  -> {n}일 판정: 어느 쪽도 아님 (계속 추적)"
+    else:
+        msg += (f"  (판정 시점 아님. 다음 {nxt}일)" if nxt
+                else "  (판정 시점 모두 지남)")
+    need = c["t_revive"] * sd / math.sqrt(max(n, 1)) if sd else float("nan")
+    return dict(key="intraday3", n=n, msg=msg, alert=alert, mean=float(m),
+                t=float(t), sd=float(sd), need=float(need),
+                decided=decided, next_milestone=nxt)
+
+
+def outlook():
+    """언제 무엇을 알 수 있는가.
+
+    기간이 짧을 때 '무엇이 가능하고 무엇이 불가능한지'를 숫자로 못 박는다.
+    희망적으로 기다리다 아무것도 못 얻는 일을 막는다.
+    """
+    sd = None
+    p = ledger_path("intraday3")
+    if os.path.exists(p):
+        d = pd.read_csv(p)
+        if len(d) > 5:
+            sd = float(d["net"].std())
+    out = [("휴장 프리미엄", [
+        ("5회차 — 10/2 시작 시 10/30, 약 4주", "T1 체결충실도 · T2 선정재현성"),
+        ("9회차 — 약 12월 중순", "T3 추적오차"),
+    ])]
+    rows = []
+    if sd:
+        for lab, n in (("1개월", 21), ("3개월", 60), ("6개월", 120)):
+            need = CRITERIA["intraday3"]["t_revive"] * sd / math.sqrt(n)
+            rows.append((f"{lab} ({n}일)",
+                         f"일별 {need*100:+.3f}% 이상이어야 판정 "
+                         f"(연 {((1 + need) ** 252 - 1) * 100:+,.0f}%)"))
+    out.append(("장중 복합신호 — 수익률 판정에 필요한 효과 크기", rows))
+    return out, sd
 
 
 def notify(title, body):
@@ -275,6 +326,26 @@ def cmd_evaluate(quiet=False):
             print(f"  현재: {r['msg']}")
             for g, cond in c["gate"]:
                 print(f"    - {g}: {cond}")
+            if c.get("note"):
+                print(f"  * {c['note']}")
+
+        ol, sd = outlook()
+        print()
+        print("=" * 76)
+        print("■ 언제 무엇을 알 수 있는가")
+        print("=" * 76)
+        for nm, rows in ol:
+            print()
+            print(f"[{nm}]")
+            for when, what in rows:
+                print(f"  {when:42s} {what}")
+        if sd:
+            print()
+            print(f"  장중 전략 일별 표준편차 {sd*100:.3f}% — 이게 크면 "
+                  f"짧은 기간으로는 아무것도 못 가린다.")
+        print()
+        print(f"  판정 시점: {MILESTONES}일. 그 사이에는 재기만 하고 판정하지")
+        print(f"  않는다 — 매일 재면서 처음 넘는 순간 알리면 시간축 다중검정이다.")
     if alerts:
         lines = [f"# 알림  {_dt.datetime.now(KST):%Y-%m-%d %H:%M} KST", ""]
         for key, (kind, msg), r in alerts:
