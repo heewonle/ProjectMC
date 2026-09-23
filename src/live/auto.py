@@ -11,6 +11,7 @@ Claude 예약 작업은 첫 Bash 호출에서 권한 승인을 기다리다 멈�
   python src/live/auto.py live 2026-10-02  # 그 날을 실전으로 지정
   python src/live/auto.py order            # 주문지 + 체결 기록 템플릿
   python src/live/auto.py guard            # 선정이 됐는지 감시     (평일 15:25)
+  python src/live/auto.py track            # 전략 전진 추적 + 알림  (평일 18:00)
 
 매매일 판정·정산 대상 판정을 **스크립트가 스스로** 한다. 그래서 평일마다
 같은 시각에 돌려도 되고, 할 일이 없으면 조용히 끝난다.
@@ -126,6 +127,43 @@ def cmd_pick():
     run(args, "pick")
     if is_live:
         cmd_order()
+
+
+def cmd_track():
+    """전략 전진 추적 — 시간봉 갱신 -> 패널 재구축 -> 원장 적재 -> 기준 대조.
+
+    장중 전략(intraday3)은 시간봉이 있어야 평가된다. 그런데 시간봉은
+    refresh(일봉)와 별개라서 자동 갱신에 걸려 있지 않았다 — 실제로
+    2026-09-21 에서 멈춰 있었다. 여기서 같이 돌린다.
+
+    패널 캐시(intraday_panel.parquet)는 시간봉이 바뀌면 낡는다. 지워서
+    다시 만들게 한다. 안 그러면 **새 데이터가 들어왔는데도 옛 결과가 나온다** —
+    조용한 실패의 전형이다.
+    """
+    today = _dt.datetime.now(KST).date()
+    if not cal.is_trading_day(today):
+        log("track: 휴장일 — 건너뜀")
+        return 0
+    if _dt.datetime.now(KST).hour < 16:
+        log("track: 16시 전이라 당일 봉이 미완성 — 건너뜀")
+        return 0
+
+    log("track: 시간봉 갱신")
+    run([os.path.join(ROOT, "src", "fetch_hourly.py")], "fetch_hourly")
+
+    cache = os.path.join(ROOT, "data", "raw", "hourly", "intraday_panel.parquet")
+    if os.path.exists(cache):
+        try:
+            os.remove(cache)
+            log("track: 패널 캐시 무효화")
+        except Exception as e:
+            log(f"track: 캐시 삭제 실패 {e} — 옛 결과가 나올 수 있다")
+
+    log("track: 원장 적재 + 기준 대조")
+    run([os.path.join(HERE, "track.py"), "daily"], "track")
+    if os.path.exists(os.path.join(source.LIVE, "ALERT.md")):
+        log("track: !! 사전등록 기준 충족 — results/live/ALERT.md 확인")
+    return 0
 
 
 def guard_check(now):
@@ -375,6 +413,17 @@ def cmd_status():
     # status 하나로 '지금 어떤 상태인가'와 '문제가 있는가'를 같이 본다.
     # guard 는 스케줄러 종료코드로만 알리므로, 사람이 들여다볼 때는
     # 여기서 같은 검사를 다시 보여줘야 한다.
+    # 알림이 있으면 **맨 먼저** 보여준다. 묻히면 알림이 아니다.
+    ap = os.path.join(source.LIVE, "ALERT.md")
+    if os.path.exists(ap):
+        print()
+        print("!" * 66)
+        print("!! 사전등록 기준 충족 — 알림")
+        print("!" * 66)
+        for ln in open(ap, encoding="utf-8").read().strip().split(NL):
+            print("  " + ln)
+        print("!" * 66)
+
     print()
     print("건강 상태:")
     issues = guard_check(now)
@@ -430,10 +479,10 @@ def main():
     cmd = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
     fns = dict(refresh=cmd_refresh, pick=cmd_pick, settle=cmd_settle,
                status=cmd_status, live=cmd_live, order=cmd_order,
-               guard=cmd_guard)
+               guard=cmd_guard, track=cmd_track)
     if cmd not in fns:
         print("사용법: python src/live/auto.py "
-              "[refresh|pick|settle|status|live|order|guard]")
+              "[refresh|pick|settle|status|live|order|guard|track]")
         return 1
     quiet = cmd in ("status", "live", "order")
     if not quiet:

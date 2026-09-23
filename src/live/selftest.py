@@ -349,6 +349,55 @@ def t_settle_when(tmp):
           str(at(2026, 9, 30, 10)))
 
 
+# ── 13. 전략 추적 알림 — 기준을 넘을 때만 울리는가 ────────────────────
+def t_track(tmp):
+    print("")
+    print("■ 13. 전략 추적 알림 (사전등록 기준)")
+    d = os.path.join(tmp, "track")
+    os.makedirs(d, exist_ok=True)
+    env_old = os.environ.get("PROJECTMC_LIVE_DIR")
+    os.environ["PROJECTMC_LIVE_DIR"] = d
+    try:
+        import importlib
+        import source as _src
+        importlib.reload(_src)
+        import track as _tr
+        importlib.reload(_tr)
+        rng = np.random.default_rng(7)
+
+        def setup(mean, n=70):
+            json.dump(dict(model="intraday3", signals=[], coef=[0.0], fit_rows=1,
+                           fit_end="2026-01-01", slots=3, hash="t", frozen_at="x"),
+                      open(_tr.FROZEN, "w", encoding="utf-8"))
+            dt = pd.date_range("2026-01-02", periods=n, freq="B")
+            pd.DataFrame(dict(date=[str(x.date()) for x in dt], mode="paper",
+                              source="frozen", net=rng.normal(mean, 0.004, n),
+                              n=3, hit=0.2)).to_csv(
+                _tr.ledger_path("intraday3"), index=False, encoding="utf-8-sig")
+            _, al = _tr.cmd_evaluate(quiet=True)
+            return [a[1][0] for a in al], os.path.exists(_tr.ALERT)
+
+        k, f = setup(+0.0025)
+        check("부활 조건이면 울린다", k == ["부활"] and f, f"{k} file={f}")
+        k, f = setup(-0.0025)
+        check("사망 조건이면 울린다", k == ["사망"] and f, f"{k} file={f}")
+        k, f = setup(+0.0002)
+        check("애매하면 울리지 않는다  (t 문턱 2.86)", k == [] and not f, f"{k} file={f}")
+        k, f = setup(+0.0025, n=30)
+        check("표본 60일 미만이면 울리지 않는다", k == [] and not f, f"{k} file={f}")
+        setup(+0.0025)
+        before = os.path.exists(_tr.ALERT)
+        k, f = setup(+0.0002)
+        check("조건이 풀리면 알림을 거둔다", before and not f, f"{before} -> {f}")
+    finally:
+        if env_old is None:
+            os.environ.pop("PROJECTMC_LIVE_DIR", None)
+        else:
+            os.environ["PROJECTMC_LIVE_DIR"] = env_old
+        import importlib, source as _s
+        importlib.reload(_s)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -369,6 +418,7 @@ def main():
         t_baseline()
         t_guard(tmp)
         t_settle_when(tmp)
+        t_track(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")
