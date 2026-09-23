@@ -274,6 +274,57 @@ def main():
             chk(f"§4.7 진입{h} 도달률", float(m.group(2)) / 100,
                 wb.loc[h, "도달률"], tol=0.05)
 
+    # ── §4.8 공시 축 ─────────────────────────────────────────────────
+    # 건수별 표 (건수 / 기저선 / 회당 / t / 도달률)
+    dc = csv("intraday_dsc_count.csv").set_index("신호")
+    for shown, key in (("없음", "공시 없음"), ("1건", "1건"), ("2건", "2건"),
+                       ("3건 이상", "3건 이상"),
+                       ("관측창 내 (09~10시)", "관측창 내 (dsc_h1>0)")):
+        if key not in dc.index:
+            BAD.append((f"§4.8 {shown}", "행없음", key)); continue
+        pat = re.escape(shown).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*[\d,]+\s*\|\s*"
+                      r"([-+][\d.]+)%\s*\|\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|\s*"
+                      r"(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|\s*(?:\*\*)?([\d.]+)%", REP)
+        if not m:
+            BAD.append((f"§4.8 {shown}", "표없음", "REPORT")); continue
+        r = dc.loc[key]
+        chk(f"§4.8 {shown} 기저선", float(m.group(1)) / 100, r["기저선"], tol=0.05)
+        chk(f"§4.8 {shown} 회당", float(m.group(2)) / 100, r["회당"], tol=0.05)
+        chk(f"§4.8 {shown} t", float(m.group(3)), r["t값"], tol=0.03)
+        chk(f"§4.8 {shown} 도달률", float(m.group(4)) / 100, r["도달률"], tol=0.05)
+
+    # 유형별 표
+    dt = csv("intraday_dsc_type.csv").set_index("신호")
+    n_ty = 0
+    for key in dt.index:
+        shown = {"공급계약": "공급계약·수주"}.get(key, key)
+        pat = re.escape(shown).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*" + pat + r"\s*\|\s*[\d,]+\s*\|\s*([-+][\d.]+)%\s*\|"
+                      r"\s*([-+][\d.]+)%\s*\|\s*([-+][\d.]+)\s*\|", REP)
+        if not m:
+            continue
+        chk(f"§4.8 {key} 회당", float(m.group(2)) / 100, dt.loc[key, "회당"], tol=0.05)
+        chk(f"§4.8 {key} t", float(m.group(3)), dt.loc[key, "t값"], tol=0.03)
+        n_ty += 1
+    if n_ty < 6:
+        BAD.append(("§4.8 유형 대조 건수", n_ty, ">=6"))
+
+    # rho 표 — 공시를 넣어도 문턱을 못 넘는다는 핵심 수치
+    dr = csv("intraday_dsc_rho.csv").set_index("신호군")
+    n_rh = 0
+    for key in dr.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*" + pat + r"\s*\|\s*\d+\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)(?:\*\*)?\s*\|\s*([-+][\d.]+)%\s*\|", REP)
+        if not m:
+            continue
+        chk(f"§4.8 {key} rho", float(m.group(1)), dr.loc[key, "rho표본외"], tol=0.05)
+        chk(f"§4.8 {key} 상위3", float(m.group(2)) / 100, dr.loc[key, "상위3"], tol=0.05)
+        n_rh += 1
+    if n_rh < 4:
+        BAD.append(("§4.8 rho 대조 건수", n_rh, ">=4"))
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
