@@ -49,7 +49,8 @@ python src/run_closure.py       # 일반화 — 요일이 아니라 휴장 길�
 python src/run_puzzle.py        # 수수께끼 — RVOL 상호작용의 정체
 python src/run_attention.py     # 주목도 가설 검정 (신선도·의외성·감쇠)
 python src/figures.py           # results/figs/*.png (14종)
-python src/verify_report.py     # 보고서 수치 ↔ CSV 자동 대조
+python src/run_indicators.py  기술적 지표·단기 이상현상 15종 (미국 검증과 동일 15종)
+  verify_report.py     # 보고서 수치 ↔ CSV 자동 대조
 ```
 
 > **주의:** `run_friday_final.panel()`에 시장 거래일 달력 필터가 내장되어 있다(§3 함정 6).

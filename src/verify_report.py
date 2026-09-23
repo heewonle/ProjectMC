@@ -190,6 +190,33 @@ def main():
                 chk(f"§5.6 {key} {k}종목", float(m.group(gi)) / 100, r[f"{k}종목_평균"], tol=0.05)
                 chk(f"§5.6 {key} {k}종목 t", float(m.group(gi + 1)), r[f"{k}종목_t"], tol=0.03)
 
+    # ── §4.5 지표 15종 ───────────────────────────────────────────────
+    for fn, key in (("kr_indicators.csv", "전략"), ("kr_anomalies.csv", "전략")):
+        tt = csv(fn).set_index(key)
+        for nm in tt.index:
+            short = nm.split(" ", 1)[1].strip() if " " in nm else nm
+            pat = re.escape(short).replace(r"\ ", r"\s*")
+            m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*[\d,]+\s*\|\s*"
+                          r"(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)"
+                          r"(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|\s*"
+                          r"(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|", REP)
+            if not m:
+                continue
+            r = tt.loc[nm]
+            chk(f"§4.5 {short[:18]} 비용전", float(m.group(1)) / 100, r["비용전"], tol=0.05)
+            chk(f"§4.5 {short[:18]} 비용전t", float(m.group(2)), r["비용전t"], tol=0.03)
+            chk(f"§4.5 {short[:18]} 비용후", float(m.group(3)) / 100, r["회당"], tol=0.05)
+            chk(f"§4.5 {short[:18]} t값", float(m.group(4)), r["t값"], tol=0.03)
+
+    cs = csv("kr_cost_steps.csv").set_index("단계")
+    for lab in cs.index:
+        m = re.search(r"\|\s*(?:\*\*)?" + re.escape(lab).replace(r"\ ", r"\s*")
+                      + r"(?:\*\*)?\s*\|\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|"
+                      r"\s*(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|", REP)
+        if m:
+            chk(f"§4.5 비용단계 {lab}", float(m.group(1)) / 100, cs.loc[lab, "회당"], tol=0.05)
+            chk(f"§4.5 비용단계 {lab} t", float(m.group(2)), cs.loc[lab, "t값"], tol=0.03)
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
