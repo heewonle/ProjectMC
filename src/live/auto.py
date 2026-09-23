@@ -243,6 +243,13 @@ def cmd_guard():
     문제가 있으면 **0이 아닌 코드로 끝낸다.** 스케줄러 기록에 빨간 줄이 남는다.
     """
     now = _dt.datetime.now(KST)
+    today = now.date()
+    hit, ndays, _ = cal.signal(today)
+    # 무엇을 검사했는지 남긴다. 조용히 통과하면 돌았는지도 알 수 없다.
+    if hit:
+        log(f"guard: 오늘({today})은 매매일 — 휴장 {ndays}일. 선정 기록을 확인한다")
+    else:
+        log(f"guard: 오늘({today})은 매매일이 아님 (휴장 {ndays}일) — 선정 검사 건너뜀")
     issues = guard_check(now)
     bad = [m for k, m in issues if k == "실패"]
     for k, m in issues:

@@ -262,8 +262,25 @@ def eval_closure():
     ok = len(live) >= 5 and len(rt) >= 5 and len(d) >= 9
     lines.append("T1~T3 판정에 필요한 표본: "
                  + ("확보" if ok else f"부족 (실전 5, realtime 5, 전체 9 필요)"))
-    return dict(key="closure", n=len(d), msg=" | ".join(lines),
-                alert=None, ready=ok)
+
+    # **모의 곡선과 실전 곡선을 따로 낸다.** 합치면 안 된다 — 모의 손익은
+    # 실제 돈이 아니다(report.py 와 같은 원칙). model 은 실제 시장가
+    # (매매일 종가 -> 재개일 시가)로 계산한 값이라 '예측'이 아니라
+    # '그 날 시장이 준 값'이다. 다만 체결 검증이 없다.
+    out = dict(key="closure", n=len(d), alert=None, ready=ok)
+    for nm, col in (("모의", "model"), ("실전", "real")):
+        if col not in d:
+            continue
+        s = d[col].dropna()
+        if not len(s):
+            continue
+        cum = float((1 + s).prod() - 1)
+        lines.append(f"{nm} {len(s)}회 누적 {cum*100:+.2f}% "
+                     f"(회당 평균 {s.mean()*100:+.3f}%)")
+        out[f"cum_{col}"] = cum
+        out[f"n_{col}"] = len(s)
+    out["msg"] = " | ".join(lines)
+    return out
 
 
 def eval_intraday3():
@@ -324,12 +341,17 @@ def eval_index():
                 cum=float(eq.iloc[-1] - 1), ann=float(ann), mdd=float(mdd))
 
 
-def compare():
+def compare(which="real"):
     """휴장 프리미엄 vs 지수 — **같은 기간, 같은 계좌 관점**으로 잰다.
 
     휴장 프리미엄은 22% 의 날만 시장에 있고 나머지는 현금이다. 그러니
     '매매일 수익률'끼리 비교하면 안 되고, **계좌 잔고가 어떻게 움직였는가**로
     비교해야 한다. 안 그러면 노출이 낮은 쪽이 부당하게 좋아 보인다.
+
+    which="real"  실제 체결가 기준 (fills_*.csv 필요)
+    which="model" 실제 시장가 기준 (매매일 종가 -> 재개일 시가).
+                  모의 기록에도 있다. **체결 검증은 없다** — 그 가격에
+                  실제로 체결됐는지는 T1 이 따로 잰다.
     """
     pc, pi = ledger_path("closure"), ledger_path("index")
     if not (os.path.exists(pc) and os.path.exists(pi)):
@@ -338,12 +360,14 @@ def compare():
     i = pd.read_csv(pi)
     if not len(c) or not len(i):
         return None
-    # 실현 수익이 있는 기록만 쓴다. 모의·재구성 기록은 실제 돈이 아니다.
-    cr = c[c["net"].notna()] if "net" in c else c.iloc[0:0]
+    col = which if which in c else None
+    cr = c[c[col].notna()] if col else c.iloc[0:0]
     if not len(cr):
-        return dict(none=True, n_rec=len(c),
-                    why="휴장 프리미엄의 **실현** 수익 기록이 아직 없다 "
-                        "(fills_*.csv 미기록). 실전 매매 후에 비교할 수 있다.")
+        why = ("휴장 프리미엄의 **실현** 수익 기록이 아직 없다 "
+               "(fills_*.csv 미기록). 실전 매매 후에 비교할 수 있다."
+               if which == "real" else
+               "정산된 기록이 아직 없다.")
+        return dict(none=True, n_rec=len(c), which=which, why=why)
     # 구간은 첫 실현 기록부터 지수의 마지막 날까지. 매매일에만 수익이 나고
     # 나머지 날은 현금이므로 0 을 채운다 — 그게 실제 계좌의 움직임이다.
     lo = cr["date"].min()
@@ -355,10 +379,10 @@ def compare():
     acct = pd.Series(0.0, index=i2["date"].values)
     for _, r in c2.iterrows():
         if r["date"] in acct.index:
-            acct[r["date"]] = r["net"]
+            acct[r["date"]] = r[col]
     eq_c = float((1 + acct).prod() - 1)
     eq_i = float((1 + i2["net"]).prod() - 1)
-    return dict(lo=lo, hi=hi, days=len(i2), trades=len(c2),
+    return dict(lo=lo, hi=hi, days=len(i2), trades=len(c2), which=which,
                 closure=eq_c, index=eq_i, diff=eq_c - eq_i)
 
 
@@ -426,27 +450,32 @@ def cmd_evaluate(quiet=False):
             if c.get("note"):
                 print(f"  * {c['note']}")
 
-        cp = compare()
-        if cp and cp.get("none"):
+        print()
+        print("=" * 76)
+        print("■ 휴장 프리미엄 vs 지수 — 같은 기간, 계좌 관점")
+        print("=" * 76)
+        print("  ** 휴장 프리미엄은 22%의 날만 시장에 있다. 매매일 수익률끼리가")
+        print("     아니라 계좌 잔고로 비교해야 공정하다.")
+        for which, nm in (("model", "모의 (실제 시장가, 체결 미검증)"),
+                          ("real", "실전 (실제 체결가)")):
+            cp = compare(which)
             print()
-            print("=" * 76)
-            print("■ 휴장 프리미엄 vs 지수")
-            print("=" * 76)
-            print(f"  {cp['why']}")
-            print(f"  (선정·정산 기록 {cp['n_rec']}건은 있으나 전부 모의·재구성이다)")
-        elif cp:
-            print()
-            print("=" * 76)
-            print("■ 휴장 프리미엄 vs 지수 — 같은 기간, 계좌 관점")
-            print("=" * 76)
-            print(f"  구간 {cp['lo']} ~ {cp['hi']}  ({cp['days']}거래일, "
-                  f"휴장 매매 {cp['trades']}회)")
-            print(f"  휴장 프리미엄 계좌  {cp['closure']*100:+.2f}%")
-            print(f"  KOSPI 매수보유      {cp['index']*100:+.2f}%")
-            print(f"  차이                {cp['diff']*100:+.2f}%p  "
+            print(f"  [{nm}]")
+            if not cp or cp.get("none"):
+                print(f"    {cp['why'] if cp else '비교 불가'}")
+                continue
+            print(f"    구간 {cp['lo']} ~ {cp['hi']} "
+                  f"({cp['days']}거래일, 휴장 매매 {cp['trades']}회)")
+            print(f"    휴장 프리미엄 계좌  {cp['closure']*100:+.2f}%")
+            print(f"    KOSPI 매수보유      {cp['index']*100:+.2f}%")
+            print(f"    차이                {cp['diff']*100:+.2f}%p  "
                   f"-> {'프리미엄 우위' if cp['diff'] > 0 else '지수 우위'}")
-            print("  ** 휴장 프리미엄은 22%의 날만 시장에 있다. 그래서 매매일")
-            print("     수익률끼리가 아니라 계좌 잔고로 비교해야 공정하다.")
+            # 표본이 적으면 우열은 그 구간에 지수가 어땠느냐에 좌우된다.
+            # 판정으로 읽히지 않게 못 박는다.
+            if cp["trades"] < 5:
+                print(f"    ** 매매 {cp['trades']}회뿐이다. 이 우열은 "
+                      f"그 며칠간 지수가 어땠는지에 좌우된다 — **판정이 아니다.**")
+                print(f"       5회(10/30)부터 의미가 생긴다.")
 
         ol, sd = outlook()
         print()
