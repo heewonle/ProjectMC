@@ -223,13 +223,18 @@ python src/live/track.py evaluate   # 대조만
 
 ## 결과 확인 — 언제든
 
-`check.bat` 를 더블클릭하면 된다. 터미널이 열리고 상태와 T1~T3 리포트가
-나온 뒤 창이 멈춘다(`pause`).
+`check.bat` 를 더블클릭하면 된다. 세 가지가 차례로 나오고 창이 멈춘다(`pause`).
+
+1. **상태 · 건강 · 사람이 할 일** (`auto.py status`)
+2. **T1~T3 전진검증 리포트** (`report.py`)
+3. **전략 추적** (`track.py evaluate`) — 휴장 프리미엄 / KOSPI 기준선 /
+   장중 복합신호, 그리고 '언제 무엇을 알 수 있는가'
 
 또는 명령으로:
 ```bash
 python src/live/auto.py status     # 상태 + 건강 + 사람이 할 일
 python src/live/report.py          # T1~T3 상세
+python src/live/track.py evaluate  # 전략 추적 + 지수 대비
 ```
 
 `status` 가 세 가지를 한 번에 보여준다.
