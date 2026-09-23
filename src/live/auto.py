@@ -128,17 +128,11 @@ def cmd_pick():
         cmd_order()
 
 
-def cmd_guard():
-    """감시 — 매매일에 선정이 제대로 됐는지 **사후에** 확인한다.
+def guard_check(now):
+    """검사만 한다. 반환 [(종류, 메시지)]. 종류는 '실패' 또는 '경고'.
 
-    왜 필요한가. 2026-09-23(휴장 5일)에 실제로 당했다. 스케줄러를 16:06 에
-    등록해 그날 15:10 트리거가 애초에 없었고, 선정은 16:05 에 수동으로 돌아
-    'late' 로 기록됐다. 표본 하나를 잃었는데 **아무것도 경고하지 않았다.**
-    auto.py 는 예외를 밖으로 안 던지도록 설계돼 있어(스케줄러 오류창 방지)
-    조용한 실패가 더 잘 숨는다.
-
-    그래서 동시호가가 시작된 뒤 한 번 더 들여다보고, 문제가 있으면
-    **0이 아닌 코드로 끝낸다.** 스케줄러 기록에 빨간 줄이 남는다.
+    `guard`(스케줄러용, 종료코드로 알림)와 `status`(사람용, 화면으로 알림)가
+    **같은 검사를 써야** 둘이 어긋나지 않는다. 그래서 검사를 여기 한 벌만 둔다.
 
     검사
       1. 오늘이 매매일인데 realtime 선정 기록이 없다  -> 실패
@@ -146,32 +140,29 @@ def cmd_guard():
       3. 재개일이 지났는데 정산이 안 됐다              -> 실패
       4. 일봉이 최신이 아니다                         -> 경고
 
-    3번이 있어 '9/28 정산이 잘 돌았는지'를 사람이 기억해서 볼 필요가 없다.
+    3번이 있어 '정산이 잘 돌았는지'를 사람이 기억해서 볼 필요가 없다.
     Settle(09:15)이 실패하면 같은 날 Guard(15:25)가 비정상 종료로 남긴다.
     """
-    now = _dt.datetime.now(KST)
     today = now.date()
-    bad, warn = [], []
+    out = []
 
     hit, ndays, nxt = cal.signal(today)
     if hit:
         tag = str(today).replace("-", "")
         jp = os.path.join(source.LIVE, f"select_{tag}.json")
         if not os.path.exists(jp):
-            bad.append(f"매매일인데 선정 기록이 없다 ({jp})")
+            out.append(("실패", f"매매일인데 선정 기록이 없다 ({jp})"))
         else:
-            d = json.load(open(jp, encoding="utf-8"))
-            src_ = d.get("source")
-            if src_ != "realtime":
-                bad.append(f"선정 기록이 '{src_}' — 동시호가 전에 못 돌았다 "
-                           f"(run_at {d.get('run_at')})")
-            else:
-                log(f"guard: OK — 오늘 realtime 선정 기록 확인 "
-                    f"(run_at {d.get('run_at')})")
-    else:
-        log(f"guard: 오늘({today})은 매매일이 아님 (휴장 {ndays}일)")
+            try:
+                d = json.load(open(jp, encoding="utf-8"))
+            except Exception as e:
+                out.append(("실패", f"선정 기록을 읽을 수 없다: {e}"))
+                d = None
+            if d is not None and d.get("source") != "realtime":
+                out.append(("실패",
+                            f"선정 기록이 '{d.get('source')}' — 동시호가 전에 "
+                            f"못 돌았다 (run_at {d.get('run_at')})"))
 
-    # 다가오는 실전일 사전등록
     for ds in sorted(live_dates()):
         try:
             dd = _dt.date.fromisoformat(ds)
@@ -181,52 +172,51 @@ def cmd_guard():
             continue
         pp = os.path.join(source.LIVE, f"prereg_{ds.replace('-', '')}.json")
         if not os.path.exists(pp):
-            bad.append(f"실전일 {ds} 사전등록이 없다 ({pp})")
-        else:
-            log(f"guard: OK — 실전일 {ds} 사전등록 있음")
+            out.append(("실패", f"실전일 {ds} 사전등록이 없다 ({pp})"))
 
-    # 정산 누락 — 재개일이 지났는데 아직 정산되지 않은 기록
-    # 9/28 09:15 Settle 이 실패해도 사람이 기억해서 볼 필요가 없게 한다.
-    pend = settle_todo(source.LIVE, now)
-    grace = []
-    for tag in pend:
-        try:
-            j = json.load(open(os.path.join(source.LIVE,
-                                            f"select_{tag}.json"), encoding="utf-8"))
-            rd = _dt.date.fromisoformat(j["resume"])
-        except Exception:
-            grace.append(tag); continue
-        # 재개일 당일 15:25 감시 시점이면 이미 Settle(09:15)이 돌았어야 한다
-        if rd <= today:
-            grace.append(tag)
-    if grace:
-        bad.append(f"정산 누락 {len(grace)}건 — {', '.join(grace)} "
-                   f"(재개일이 지났는데 settle_*.json 이 없다)")
-    else:
-        log("guard: OK — 정산 대기 중인 미처리 기록 없음")
+    pend = [t for t in settle_todo(source.LIVE, now)]
+    if pend:
+        out.append(("실패", f"정산 누락 {len(pend)}건 — {', '.join(pend)} "
+                            f"(재개일이 지났는데 settle_*.json 이 없다)"))
 
     try:
         dl = str(source.last_date())[:10]
-        # 필요한 최신 일봉일. 16시 전이면 오늘 봉은 아직 없다(refresh.py 와 같은 규칙).
         need = today
         if not (cal.is_trading_day(today) and now.hour >= 16):
             need -= _dt.timedelta(days=1)
         while not cal.is_trading_day(need):
             need -= _dt.timedelta(days=1)
         if dl < str(need):
-            warn.append(f"일봉 최신 {dl} < 필요 {need}")
+            out.append(("경고", f"일봉 최신 {dl} < 필요 {need}"))
     except Exception as e:
-        warn.append(f"일봉 확인 실패: {type(e).__name__} {e}")
+        out.append(("경고", f"일봉 확인 실패: {type(e).__name__} {e}"))
+    return out
 
-    for w in warn:
-        log(f"guard: [경고] {w}")
-    if bad:
-        for b in bad:
-            log(f"guard: !! {b}")
-        log(f"guard: 실패 {len(bad)}건 — 스케줄러에 비정상 종료로 남긴다")
-        return 1
-    log("guard: 이상 없음")
-    return 0
+
+def cmd_guard():
+    """감시 — 매매일에 선정·정산이 제대로 됐는지 **사후에** 확인한다.
+
+    왜 필요한가. 2026-09-23(휴장 5일)에 실제로 당했다. 스케줄러를 16:06 에
+    등록해 그날 15:10 트리거가 애초에 없었고, 선정은 16:05 에 수동으로 돌아
+    'late' 로 기록됐다. 표본 하나를 잃었는데 **아무것도 경고하지 않았다.**
+    auto.py 는 예외를 밖으로 안 던지도록 설계돼 있어(스케줄러 오류창 방지)
+    조용한 실패가 더 잘 숨는다.
+
+    문제가 있으면 **0이 아닌 코드로 끝낸다.** 스케줄러 기록에 빨간 줄이 남는다.
+    """
+    now = _dt.datetime.now(KST)
+    issues = guard_check(now)
+    bad = [m for k, m in issues if k == "실패"]
+    for k, m in issues:
+        if k == "경고":
+            log(f"guard: [경고] {m}")
+    if not bad:
+        log("guard: 이상 없음")
+        return 0
+    for m in bad:
+        log(f"guard: !! {m}")
+    log(f"guard: 실패 {len(bad)}건 — 스케줄러에 비정상 종료로 남긴다")
+    return 1
 
 
 def settle_todo(live_dir, now):
@@ -380,6 +370,59 @@ def cmd_status():
         tag = os.path.basename(p)[7:15]
         print(f"  {j.get('today')}  [{j.get('mode')}/{j.get('source')}]  "
               f"{'정산됨' if tag in st else '미정산'}")
+
+    # ── 건강 상태 ────────────────────────────────────────────────────
+    # status 하나로 '지금 어떤 상태인가'와 '문제가 있는가'를 같이 본다.
+    # guard 는 스케줄러 종료코드로만 알리므로, 사람이 들여다볼 때는
+    # 여기서 같은 검사를 다시 보여줘야 한다.
+    print()
+    print("건강 상태:")
+    issues = guard_check(now)
+    if not issues:
+        print("  이상 없음")
+    else:
+        for kind, msg in issues:
+            print(f"  [{kind}] {msg}")
+
+    # 사람이 해야 할 일
+    todo = human_todo(now)
+    if todo:
+        print()
+        print("** 사람이 해야 할 일 (자동으로 안 되는 부분) **")
+        for t in todo:
+            print(f"  - {t}")
+
+
+def human_todo(now):
+    """자동화가 대신 못 하는 일. 주문과 체결가 기록은 사람 몫이다(§9.1)."""
+    out = []
+    today = now.date()
+    for ds in sorted(live_dates()):
+        try:
+            dd = _dt.date.fromisoformat(ds)
+        except ValueError:
+            continue
+        if dd < today or (dd - today).days > 21:
+            continue
+        tag = ds.replace("-", "")
+        sp = os.path.join(source.LIVE, f"select_{tag}.json")
+        fp = os.path.join(source.LIVE, f"fills_{tag}.csv")
+        if dd == today and os.path.exists(sp) and not os.path.exists(fp):
+            out.append(f"{ds} 실전 — 15:20 동시호가에 **직접 매수 주문**. "
+                       f"주문지: results/live/select_{tag}.csv")
+        elif dd > today:
+            out.append(f"{ds} 실전 예정 — 그날 15:20 에 직접 주문해야 한다 "
+                       f"(자동 주문 없음)")
+    # 체결가 미기록
+    for p in sorted(glob.glob(os.path.join(source.LIVE, "select_*.json"))):
+        j = json.load(open(p, encoding="utf-8"))
+        if j.get("mode") != "live":
+            continue
+        tag = os.path.basename(p)[7:15]
+        if not os.path.exists(os.path.join(source.LIVE, f"fills_{tag}.csv")):
+            out.append(f"{j.get('today')} 체결가 미기록 — "
+                       f"results/live/fills_{tag}.csv 를 채워야 T1 이 계산된다")
+    return out
 
 
 def main():
