@@ -143,7 +143,11 @@ def cmd_guard():
     검사
       1. 오늘이 매매일인데 realtime 선정 기록이 없다  -> 실패
       2. 다가오는 실전일에 사전등록이 없다            -> 실패
-      3. 일봉이 최신이 아니다                         -> 경고
+      3. 재개일이 지났는데 정산이 안 됐다              -> 실패
+      4. 일봉이 최신이 아니다                         -> 경고
+
+    3번이 있어 '9/28 정산이 잘 돌았는지'를 사람이 기억해서 볼 필요가 없다.
+    Settle(09:15)이 실패하면 같은 날 Guard(15:25)가 비정상 종료로 남긴다.
     """
     now = _dt.datetime.now(KST)
     today = now.date()
@@ -181,6 +185,26 @@ def cmd_guard():
         else:
             log(f"guard: OK — 실전일 {ds} 사전등록 있음")
 
+    # 정산 누락 — 재개일이 지났는데 아직 정산되지 않은 기록
+    # 9/28 09:15 Settle 이 실패해도 사람이 기억해서 볼 필요가 없게 한다.
+    pend = settle_todo(source.LIVE, now)
+    grace = []
+    for tag in pend:
+        try:
+            j = json.load(open(os.path.join(source.LIVE,
+                                            f"select_{tag}.json"), encoding="utf-8"))
+            rd = _dt.date.fromisoformat(j["resume"])
+        except Exception:
+            grace.append(tag); continue
+        # 재개일 당일 15:25 감시 시점이면 이미 Settle(09:15)이 돌았어야 한다
+        if rd <= today:
+            grace.append(tag)
+    if grace:
+        bad.append(f"정산 누락 {len(grace)}건 — {', '.join(grace)} "
+                   f"(재개일이 지났는데 settle_*.json 이 없다)")
+    else:
+        log("guard: OK — 정산 대기 중인 미처리 기록 없음")
+
     try:
         dl = str(source.last_date())[:10]
         # 필요한 최신 일봉일. 16시 전이면 오늘 봉은 아직 없다(refresh.py 와 같은 규칙).
@@ -205,13 +229,18 @@ def cmd_guard():
     return 0
 
 
-def cmd_settle():
-    """재개일이 지난 select 기록을 찾아 정산한다."""
-    today = _dt.datetime.now(KST).date()
+def settle_todo(live_dir, now):
+    """정산 대상 태그 목록. **시각을 인자로 받아** 검정할 수 있게 한다.
+
+    재개일 당일 09시 이후부터 정산한다. 시초가로 파는 전략이라 09:00 이전에는
+    매도 체결가가 아직 없다. `cmd_settle` 안에 시각을 박아두면 '9/28에 정말
+    집어가는가'를 그날이 오기 전에는 확인할 수 없다 — 그래서 분리했다.
+    """
+    today = now.date()
     done = {os.path.basename(p)[7:15]
-            for p in glob.glob(os.path.join(source.LIVE, "settle_*.json"))}
+            for p in glob.glob(os.path.join(live_dir, "settle_*.json"))}
     todo = []
-    for p in sorted(glob.glob(os.path.join(source.LIVE, "select_*.json"))):
+    for p in sorted(glob.glob(os.path.join(live_dir, "select_*.json"))):
         tag = os.path.basename(p)[7:15]
         if tag in done:
             continue
@@ -223,10 +252,16 @@ def cmd_settle():
             if not res:
                 continue
             rd = _dt.date.fromisoformat(res)
-            if rd < today or (rd == today and _dt.datetime.now(KST).hour >= 9):
+            if rd < today or (rd == today and now.hour >= 9):
                 todo.append(tag)
         except Exception:
             continue
+    return todo
+
+
+def cmd_settle():
+    """재개일이 지난 select 기록을 찾아 정산한다."""
+    todo = settle_todo(source.LIVE, _dt.datetime.now(KST))
     if not todo:
         log("settle: 정산할 기록 없음")
         return

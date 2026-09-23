@@ -308,6 +308,47 @@ def t_guard(tmp):
     check("빈 디렉터리에서도 예외로 죽지 않는다", rc2 in (0, 1), f"rc={rc2}")
 
 
+# ── 12. 정산 시점 판정 — 9/28에 9/23 기록을 집어가는가 ───────────────
+def t_settle_when(tmp):
+    print("")
+    print("■ 12. 정산 시점 판정 (재개일 09시 이후)")
+    import auto
+    d = os.path.join(tmp, "when")
+    os.makedirs(d, exist_ok=True)
+    # 실제 9/23 기록과 같은 모양: 매매일 9/23, 재개 9/28
+    json.dump(dict(today="2026-09-23", is_signal=True, resume="2026-09-28",
+                   source="late"),
+              open(os.path.join(d, "select_20260923.json"), "w",
+                   encoding="utf-8"), ensure_ascii=False)
+    KST = _dt.timezone(_dt.timedelta(hours=9))
+
+    def at(y, m, dd, h):
+        return auto.settle_todo(d, _dt.datetime(y, m, dd, h, 0, tzinfo=KST))
+
+    check("재개 전날은 안 집어간다", at(2026, 9, 25, 15) == [], str(at(2026, 9, 25, 15)))
+    check("재개일 08시에는 안 집어간다  (시초가 미형성)",
+          at(2026, 9, 28, 8) == [], str(at(2026, 9, 28, 8)))
+    check("재개일 09시에 집어간다  <- 9/28 09:15 스케줄",
+          at(2026, 9, 28, 9) == ["20260923"], str(at(2026, 9, 28, 9)))
+    check("재개일 이후에도 집어간다", at(2026, 9, 30, 10) == ["20260923"],
+          str(at(2026, 9, 30, 10)))
+    check("late 기록도 정산 대상이다", "20260923" in at(2026, 9, 28, 10))
+
+    # 이미 정산된 건 건너뛴다
+    json.dump({}, open(os.path.join(d, "settle_20260923.json"), "w",
+                       encoding="utf-8"))
+    check("이미 정산된 건 건너뛴다", at(2026, 9, 28, 10) == [],
+          str(at(2026, 9, 28, 10)))
+
+    # 매매일이 아닌 기록은 대상이 아니다
+    os.remove(os.path.join(d, "settle_20260923.json"))
+    json.dump(dict(today="2026-09-24", is_signal=False, resume="2026-09-25"),
+              open(os.path.join(d, "select_20260924.json"), "w",
+                   encoding="utf-8"), ensure_ascii=False)
+    check("매매일 아닌 기록은 제외", at(2026, 9, 30, 10) == ["20260923"],
+          str(at(2026, 9, 30, 10)))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -327,6 +368,7 @@ def main():
         t_expected_last()
         t_baseline()
         t_guard(tmp)
+        t_settle_when(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

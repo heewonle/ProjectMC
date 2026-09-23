@@ -135,9 +135,9 @@ results/figs/*.png                    그림 14종
 | `ProjectMC-Settle` | 09:15 | `run_auto.bat settle` | 전 매매일 기록 정산 |
 | `ProjectMC-News-AM` | 10:00 | `run_news.bat` | 뉴스 수집 — **그 시각에 보였다는 증거** |
 | `ProjectMC-Pick` | **15:10, 15:15** | `run_auto.bat pick` | 매매일이면 종목 선정 |
-| `ProjectMC-Guard` | **15:25** | `run_auto.bat guard` | **선정됐는지 감시. 실패면 exit 1** |
+| `ProjectMC-Guard` | **15:25** | `run_auto.bat guard` | **선정·정산 감시. 실패면 exit 1** |
 | `ProjectMC-News-PM` | 15:40 | `run_news.bat` | 뉴스 수집 — 당일 전체 |
-| `ProjectMC-Refresh` | 17:10 | `run_auto.bat refresh` | 일봉 갱신 + 자가검정 47건 |
+| `ProjectMC-Refresh` | 17:10 | `run_auto.bat refresh` | 일봉 갱신 + 자가검정 54건 |
 
 **어떤 작업도 주문을 내지 않는다.** 주문과 체결 기록은 사람이 한다(§9.1).
 
@@ -148,9 +148,15 @@ results/figs/*.png                    그림 14종
 기록이 있으면 건너뛰므로, 15:10 이 성공하면 15:15 는 조용히 지나간다.
 15:10 이 실패했을 때만 15:15 가 받아낸다.
 
-15:25 의 `guard` 는 **사후 확인**이다. 매매일인데 `realtime` 기록이 없거나
-다가오는 실전일의 사전등록이 빠졌으면 **0이 아닌 코드로 끝내** 스케줄러
-기록에 빨간 줄을 남긴다.
+15:25 의 `guard` 는 **사후 확인**이다. 셋 중 하나라도 걸리면 **0이 아닌
+코드로 끝내** 스케줄러 기록에 빨간 줄을 남긴다.
+
+1. 매매일인데 `realtime` 선정 기록이 없다
+2. 다가오는 실전일의 사전등록이 빠졌다
+3. **재개일이 지났는데 정산이 안 됐다**
+
+3번 덕분에 '정산이 잘 돌았는지'를 사람이 기억해서 볼 필요가 없다.
+`Settle`(09:15)이 실패하면 같은 날 `Guard`(15:25)가 잡는다.
 
 왜 필요한가. **2026-09-23(휴장 5일)에 실제로 당했다.** 스케줄러를 그날
 16:06 에 등록해 15:10 트리거가 애초에 없었고, 선정은 16:05 에 수동으로 돌아
@@ -178,6 +184,37 @@ Get-ScheduledTask | ? { $_.TaskName -like "ProjectMC-*" } | % {
     지나도실행=$_.Settings.StartWhenAvailable
     PC깨움=$_.Settings.WakeToRun } } | Format-Table -AutoSize
 ```
+
+### PC 를 켜두면 자동으로 도는가 — 조건부로 그렇다
+
+2026-09-23 전수 점검 결과.
+
+| 조건 | 도는가 | 근거 |
+|---|---|---|
+| PC 켜짐 + 로그인 유지 | **예** | 아래 전부 확인 |
+| PC 켜짐 + **화면 잠금** | **예** | 잠금은 로그온 상태다 |
+| PC 켜짐 + **로그아웃** | **아니오** | `LogonType=Interactive` |
+| 절전 (전원 연결) | 해당 없음 | AC 대기모드 진입이 `0x0` = 안 함 |
+| 절전 (배터리) | **예** | 깨우기 타이머 사용 + `WakeToRun` |
+| PC 꺼짐 | 켠 뒤 실행 | `StartWhenAvailable` |
+
+**유일한 제약은 로그아웃이다.** `LogonType=S4U`(로그온 여부 무관)로 바꾸려
+했으나 관리자 권한이 필요해 거부됐다(`Access is denied`). 관리자
+PowerShell 에서 아래를 돌리면 이 제약이 사라진다.
+
+```powershell
+$pr = New-ScheduledTaskPrincipal -UserId "lhw45" -LogonType S4U -RunLevel Limited
+"ProjectMC-Settle","ProjectMC-Pick","ProjectMC-Guard","ProjectMC-Refresh",
+"ProjectMC-News-AM","ProjectMC-News-PM" | % {
+  Set-ScheduledTask -TaskName $_ -Principal $pr }
+```
+
+그 전까지는 **로그아웃하지 말 것**(잠금은 괜찮다).
+
+점검한 것: 작업 스케줄러 서비스 `Running/Automatic`, 깨우기 타이머
+AC·DC 모두 `사용`, 여섯 작업 전원 설정, 그리고 `Settle`·`Refresh`·`Guard`·
+`News-PM` 을 스케줄러로 실제 실행해 종료코드 확인. `Pick` 은 그날 기록을
+덮어쓰지 않도록 `PROJECTMC_LIVE_DIR` 샌드박스로 전 경로를 돌렸다.
 
 확인·재등록:
 ```powershell
