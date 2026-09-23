@@ -126,6 +126,53 @@ results/puzzle_rvol_fillable.csv      RVOL별 비례도 (상한가 제외 — �
 results/figs/*.png                    그림 14종
 ```
 
+## 무인 실행 (Windows 작업 스케줄러)
+
+등록된 작업 다섯 개. 전부 평일(월~금)이고 `lhw45` 계정 대화형 실행이다.
+
+| 작업 | 시각 | 호출 | 하는 일 |
+|---|---|---|---|
+| `ProjectMC-Settle` | 09:15 | `run_auto.bat settle` | 전 매매일 기록 정산 |
+| `ProjectMC-News-AM` | 10:00 | `run_news.bat` | 뉴스 수집 — **그 시각에 보였다는 증거** |
+| `ProjectMC-Pick` | 15:10 | `run_auto.bat pick` | 매매일이면 종목 선정 |
+| `ProjectMC-News-PM` | 15:40 | `run_news.bat` | 뉴스 수집 — 당일 전체 |
+| `ProjectMC-Refresh` | 17:10 | `run_auto.bat refresh` | 일봉 갱신 + 자가검정 43건 |
+
+**어떤 작업도 주문을 내지 않는다.** 주문과 체결 기록은 사람이 한다(§9.1).
+
+확인·재등록:
+```powershell
+Get-ScheduledTask | Where-Object { $_.TaskName -like "ProjectMC-*" } |
+  ForEach-Object { $t=$_; $_.Triggers | ForEach-Object {
+    "{0,-22} {1} state={2}" -f $t.TaskName, $_.StartBoundary.Substring(11,5), $t.State } }
+```
+
+로그: `results/live/auto.log`, `results/live/news.log` (둘 다 UTF-8).
+PowerShell `Get-Content` 로 보면 깨진다 — cp949 로 읽기 때문이다.
+`python -c "import io;print(io.open('results/live/news.log',encoding='utf-8').read())"`.
+
+### .bat 은 ASCII 로만 쓸 것
+
+cmd.exe 는 `.bat` 을 **시스템 ANSI 코드페이지(여기서는 cp949)** 로 읽는다.
+UTF-8 로 저장한 한글 주석은 바이트 정렬을 밀어 **뒤쪽 줄까지 깨뜨린다.**
+실제로 겪은 증상:
+
+```
+'THONIOENCODING' is not recognized as an internal or external command
+```
+
+`set PYTHONIOENCODING=utf-8` 에서 앞 두 글자가 먹혔다. 앞선 `rem` 줄의
+한글이 원인이다. 주석 한 줄이 실행 줄을 죽인다.
+
+그래서 `run_news.bat` 은 ASCII 로만 쓰고 한글 설명은 `.py` 독스트링에 둔다.
+`run_auto.bat` 은 한글 주석이 있지만 짧아서 우연히 살아남은 것이므로
+**수정하지 말 것** — 건드리면 깨질 수 있고, 실전 자동화가 걸려 있다.
+
+검사:
+```powershell
+$b=[IO.File]::ReadAllBytes("run_news.bat"); ($b | ? {$_ -gt 127}).Count   # 0 이어야 함
+```
+
 ## 주의
 
 - 본 저장소는 **과거 데이터 기반 통계 분석**이며 투자 권유가 아니다.
