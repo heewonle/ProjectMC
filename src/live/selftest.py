@@ -403,6 +403,70 @@ def t_track(tmp):
         importlib.reload(_s)
 
 
+# ── 14. 지수 기준선 · 모의를 실현으로 세지 않는가 ─────────────────────
+def t_index(tmp):
+    print("")
+    print("■ 14. 지수 기준선과 실현/모의 구분")
+    d = os.path.join(tmp, "idx")
+    os.makedirs(d, exist_ok=True)
+    env_old = os.environ.get("PROJECTMC_LIVE_DIR")
+    os.environ["PROJECTMC_LIVE_DIR"] = d
+    try:
+        import importlib
+        import source as _src
+        importlib.reload(_src)
+        import track as _tr
+        importlib.reload(_tr)
+
+        # (a) 모의 기록만 있을 때 — 실현으로 세면 안 된다
+        json.dump(dict(tag="20260918", buy_date="2026-09-18",
+                       resume="2026-09-21", closure_days=3,
+                       model_mean=0.0078, source="reconstructed", mode="paper"),
+                  open(os.path.join(d, "settle_20260918.json"), "w",
+                       encoding="utf-8"), ensure_ascii=False)
+        t = _tr.append_closure()
+        check("모의 기록의 실현수익은 결측이다  (모델값으로 안 메운다)",
+              len(t) == 1 and pd.isna(t["net"].iloc[0]), str(t["net"].tolist()))
+        t.to_csv(_tr.ledger_path("closure"), index=False, encoding="utf-8-sig")
+        pd.DataFrame(dict(date=["2026-09-18", "2026-09-21"], mode="index",
+                          source="kospi", net=[0.01, 0.02], n=1,
+                          close=[100, 102])).to_csv(
+            _tr.ledger_path("index"), index=False, encoding="utf-8-sig")
+        cp = _tr.compare()
+        check("실현 기록이 없으면 비교를 거부한다  (0%로 지어내지 않는다)",
+              cp is not None and cp.get("none") is True, str(cp))
+
+        # (b) 실현 기록이 생기면 비교한다
+        json.dump(dict(tag="20261002", buy_date="2026-10-02",
+                       resume="2026-10-06", closure_days=4,
+                       model_mean=0.005, real_mean=0.004,
+                       source="realtime", mode="live"),
+                  open(os.path.join(d, "settle_20261002.json"), "w",
+                       encoding="utf-8"), ensure_ascii=False)
+        t = _tr.append_closure()
+        t.to_csv(_tr.ledger_path("closure"), index=False, encoding="utf-8-sig")
+        pd.DataFrame(dict(date=["2026-10-02", "2026-10-05", "2026-10-06"],
+                          mode="index", source="kospi", net=[0.01, 0.01, 0.01],
+                          n=1, close=[100, 101, 102])).to_csv(
+            _tr.ledger_path("index"), index=False, encoding="utf-8-sig")
+        cp = _tr.compare()
+        ok = cp and not cp.get("none") and cp["trades"] == 1
+        check("실현 기록이 생기면 비교한다", bool(ok), str(cp))
+        if ok:
+            # 계좌 관점: 매매일 +0.4%, 나머지 2일은 현금(0%)
+            check("계좌 관점으로 센다 (비매매일은 0)",
+                  abs(cp["closure"] - 0.004) < 1e-9, f"{cp['closure']:.6f}")
+            check("지수는 전 구간 복리", abs(cp["index"] - (1.01**3 - 1)) < 1e-9,
+                  f"{cp['index']:.6f}")
+    finally:
+        if env_old is None:
+            os.environ.pop("PROJECTMC_LIVE_DIR", None)
+        else:
+            os.environ["PROJECTMC_LIVE_DIR"] = env_old
+        import importlib, source as _s
+        importlib.reload(_s)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -424,6 +488,7 @@ def main():
         t_guard(tmp)
         t_settle_when(tmp)
         t_track(tmp)
+        t_index(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

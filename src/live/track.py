@@ -70,6 +70,18 @@ CRITERIA = {
                     (9, "T3 판정 (약 12월 중순)")],
         pass_msg="백테스트 가정이 실거래에서 성립했다. 자금 증액을 검토할 수 있다.",
     ),
+    "index": dict(
+        name="KOSPI 매수보유 (기준선)",
+        status="비교 기준 — 아무것도 안 했을 때",
+        backtest="연 +11.4%, 샤프 +0.56, MDD -43.9% (2015~2026, 배당 제외)",
+        # 지수는 검증할 전략이 아니라 **기준선**이다. 항상 살 수 있으므로
+        # 통과/탈락 게이트가 없다. 대신 휴장 프리미엄이 이걸 못 이기면
+        # 굳이 매매할 이유가 없다 — 그 비교가 이 항목의 존재 이유다.
+        gate=[("기준선", "게이트 없음. 휴장 프리미엄이 이걸 넘는지가 판단 기준")],
+        milestones=[],
+        note=("배당 제외 가격지수라 실제 총수익은 연 2%p 가량 높다. "
+              "휴장 프리미엄과 비교할 때 이 차이를 감안할 것."),
+    ),
     "intraday3": dict(
         name="장중 복합신호 당일 +3%",
         status="기각됨 — 전진 반증 추적",
@@ -146,10 +158,19 @@ def append_closure():
         if os.path.exists(sel):
             s = json.load(open(sel, encoding="utf-8"))
             mode, src = s.get("mode", "?"), s.get("source", "?")
+        # settle_*.json 의 키를 정확히 읽는다.
+        #   model_mean : 모델이 예측한 수익 (모의·재구성 기록에도 있다)
+        #   real_mean  : **실제 체결가로 계산한 수익.** fills_*.csv 가 있어야 생긴다.
+        # 둘을 섞으면 안 된다. 모의 기록을 실현 수익처럼 세면 성과가 지어진다.
         rows.append(dict(date=d, mode=mode, source=src,
-                         net=j.get("net_mean", j.get("net", np.nan)),
-                         n=j.get("n_picks", j.get("n", np.nan))))
-    return pd.DataFrame(rows)
+                         model=j.get("model_mean", np.nan),
+                         real=j.get("real_mean", np.nan),
+                         closure_days=j.get("closure_days", np.nan)))
+    t = pd.DataFrame(rows)
+    if len(t):
+        # 실현이 있으면 실현, 없으면 결측. 모델값으로 메우지 않는다.
+        t["net"] = t["real"]
+    return t
 
 
 def append_intraday3(frozen):
@@ -182,6 +203,19 @@ def append_intraday3(frozen):
     return g[["date", "mode", "source", "net", "n", "hit"]]
 
 
+def append_index(start="2026-09-01"):
+    """KOSPI 일별 수익률. 기준선이라 계산이랄 것이 없다."""
+    from benchmarks import index_series
+    s = index_series("KOSPI", start=start.replace("-", ""))
+    s = s[s.index >= start]
+    if len(s) < 2:
+        return None
+    r = s.pct_change().dropna()
+    return pd.DataFrame(dict(date=[str(x.date()) for x in r.index],
+                             mode="index", source="kospi",
+                             net=r.values, n=1, close=s.reindex(r.index).values))
+
+
 def cmd_append():
     frozen = None
     if os.path.exists(FROZEN):
@@ -199,6 +233,13 @@ def cmd_append():
             b["frozen_hash"] = frozen["hash"]
             b.to_csv(ledger_path("intraday3"), index=False, encoding="utf-8-sig")
             out["intraday3"] = len(b)
+    try:
+        c = append_index()
+        if c is not None and len(c):
+            c.to_csv(ledger_path("index"), index=False, encoding="utf-8-sig")
+            out["index"] = len(c)
+    except Exception as e:
+        print(f"index: 수집 실패 {type(e).__name__} {e}")
     for k, n in out.items():
         print(f"원장 갱신 {k}: {n}행 -> {ledger_path(k)}")
     return out
@@ -265,6 +306,62 @@ def eval_intraday3():
                 decided=decided, next_milestone=nxt)
 
 
+def eval_index():
+    p = ledger_path("index")
+    if not os.path.exists(p):
+        return dict(key="index", n=0, msg="기록 없음", alert=None)
+    d = pd.read_csv(p)
+    if len(d) < 2:
+        return dict(key="index", n=len(d), msg="표본 부족", alert=None)
+    s = d["net"]
+    eq = (1 + s).cumprod()
+    ann = eq.iloc[-1] ** (252 / len(s)) - 1
+    mdd = (eq / eq.cummax() - 1).min()
+    return dict(key="index", n=len(s), alert=None,
+                msg=(f"{d['date'].iloc[0]}~{d['date'].iloc[-1]} {len(s)}거래일 / "
+                     f"누적 {(eq.iloc[-1]-1)*100:+.2f}% / 연환산 {ann*100:+.1f}% / "
+                     f"MDD {mdd*100:.1f}%"),
+                cum=float(eq.iloc[-1] - 1), ann=float(ann), mdd=float(mdd))
+
+
+def compare():
+    """휴장 프리미엄 vs 지수 — **같은 기간, 같은 계좌 관점**으로 잰다.
+
+    휴장 프리미엄은 22% 의 날만 시장에 있고 나머지는 현금이다. 그러니
+    '매매일 수익률'끼리 비교하면 안 되고, **계좌 잔고가 어떻게 움직였는가**로
+    비교해야 한다. 안 그러면 노출이 낮은 쪽이 부당하게 좋아 보인다.
+    """
+    pc, pi = ledger_path("closure"), ledger_path("index")
+    if not (os.path.exists(pc) and os.path.exists(pi)):
+        return None
+    c = pd.read_csv(pc)
+    i = pd.read_csv(pi)
+    if not len(c) or not len(i):
+        return None
+    # 실현 수익이 있는 기록만 쓴다. 모의·재구성 기록은 실제 돈이 아니다.
+    cr = c[c["net"].notna()] if "net" in c else c.iloc[0:0]
+    if not len(cr):
+        return dict(none=True, n_rec=len(c),
+                    why="휴장 프리미엄의 **실현** 수익 기록이 아직 없다 "
+                        "(fills_*.csv 미기록). 실전 매매 후에 비교할 수 있다.")
+    # 구간은 첫 실현 기록부터 지수의 마지막 날까지. 매매일에만 수익이 나고
+    # 나머지 날은 현금이므로 0 을 채운다 — 그게 실제 계좌의 움직임이다.
+    lo = cr["date"].min()
+    hi = i["date"].max()
+    i2 = i[(i["date"] >= lo) & (i["date"] <= hi)]
+    c2 = cr[(cr["date"] >= lo) & (cr["date"] <= hi)]
+    if not len(i2) or not len(c2):
+        return None
+    acct = pd.Series(0.0, index=i2["date"].values)
+    for _, r in c2.iterrows():
+        if r["date"] in acct.index:
+            acct[r["date"]] = r["net"]
+    eq_c = float((1 + acct).prod() - 1)
+    eq_i = float((1 + i2["net"]).prod() - 1)
+    return dict(lo=lo, hi=hi, days=len(i2), trades=len(c2),
+                closure=eq_c, index=eq_i, diff=eq_c - eq_i)
+
+
 def outlook():
     """언제 무엇을 알 수 있는가.
 
@@ -313,7 +410,7 @@ def notify(title, body):
 
 
 def cmd_evaluate(quiet=False):
-    res = [eval_closure(), eval_intraday3()]
+    res = [eval_closure(), eval_index(), eval_intraday3()]
     alerts = [(r["key"], r["alert"], r) for r in res if r.get("alert")]
     if not quiet:
         print("=" * 76)
@@ -328,6 +425,28 @@ def cmd_evaluate(quiet=False):
                 print(f"    - {g}: {cond}")
             if c.get("note"):
                 print(f"  * {c['note']}")
+
+        cp = compare()
+        if cp and cp.get("none"):
+            print()
+            print("=" * 76)
+            print("■ 휴장 프리미엄 vs 지수")
+            print("=" * 76)
+            print(f"  {cp['why']}")
+            print(f"  (선정·정산 기록 {cp['n_rec']}건은 있으나 전부 모의·재구성이다)")
+        elif cp:
+            print()
+            print("=" * 76)
+            print("■ 휴장 프리미엄 vs 지수 — 같은 기간, 계좌 관점")
+            print("=" * 76)
+            print(f"  구간 {cp['lo']} ~ {cp['hi']}  ({cp['days']}거래일, "
+                  f"휴장 매매 {cp['trades']}회)")
+            print(f"  휴장 프리미엄 계좌  {cp['closure']*100:+.2f}%")
+            print(f"  KOSPI 매수보유      {cp['index']*100:+.2f}%")
+            print(f"  차이                {cp['diff']*100:+.2f}%p  "
+                  f"-> {'프리미엄 우위' if cp['diff'] > 0 else '지수 우위'}")
+            print("  ** 휴장 프리미엄은 22%의 날만 시장에 있다. 그래서 매매일")
+            print("     수익률끼리가 아니라 계좌 잔고로 비교해야 공정하다.")
 
         ol, sd = outlook()
         print()

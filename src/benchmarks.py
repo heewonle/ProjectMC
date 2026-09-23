@@ -8,7 +8,19 @@ from common import get, INTERIM, RESULTS
 ROW = re.compile(r'\["?(\d{8})"?,\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*(\d+)')
 START, END = "2024-01-02", "2026-09-21"
 
-def index_series(sym, start="20231201", end="20260921"):
+
+def _today():
+    """종료일을 박아두면 지수가 그 날짜에서 멈춘다.
+
+    실제로 fetch_hourly.py 가 같은 이유로 2026-09-21 에서 멈춰 있었다.
+    기본값은 항상 오늘이어야 한다.
+    """
+    import datetime as _dt
+    return _dt.date.today().strftime("%Y%m%d")
+
+
+def index_series(sym, start="20231201", end=None):
+    end = end or _today()
     r = get("https://api.finance.naver.com/siseJson.naver",
             params={"symbol": sym, "requestType": 1,
                     "startTime": start, "endTime": end, "timeframe": "day"})
