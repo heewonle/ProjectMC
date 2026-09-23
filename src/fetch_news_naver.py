@@ -35,7 +35,20 @@ from common import DATA
 OUT = os.path.join(DATA, "raw", "news")
 # pageSize 는 50 이 상한이다. 100 을 넣으면 HTTP 400 이 난다.
 API = "https://m.stock.naver.com/api/news/stock/{code}?pageSize=50&page={page}"
-MAX_PAGE = 6          # 당일치면 충분하다 (종목당 최대 300건)
+MAX_PAGE = 6          # 일상 수집: 당일치면 충분하다
+DEEP_PAGE = 40        # 소급 수집(--deep): 풀이 소진될 때까지
+
+# API 풀은 종목당 **약 369건이 상한**이다(실측). 그래서 소급 깊이가 종목마다
+# 다르다 — 삼성전자는 하루, 뉴스가 드문 종목은 1년 넘게 내려간다.
+#
+# 이 상한이 분석에 주는 뜻이 중요하다. 풀은 '최근 369건'이므로
+# **최古 기사일 다음날부터 오늘까지는 누락이 없다.** 그 이전만 잘렸다.
+# 따라서 종목별로 (최古일, 오늘] 구간의 건수는 그대로 신뢰할 수 있고,
+# 최古일 당일만 부분집계라 버려야 한다.
+#
+# 대신 패널이 **불균형**해진다. 과거로 갈수록 남는 종목이 뉴스가 드문
+# 종목 쪽으로 쏠린다. 단면 순위로 쓰면 그날 존재하는 종목 안에서는
+# 유효하지만, 유니버스 자체가 저관심 종목으로 좁아진다는 점을 명시해야 한다.
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124 Safari/537.36")
 PAUSE = 0.25
@@ -76,15 +89,17 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     os.makedirs(OUT, exist_ok=True)
     now = _dt.datetime.now(KST)
-    codes = universe(int(sys.argv[1]) if len(sys.argv) > 1 and
-                     sys.argv[1].isdigit() else 800)
-    print(f"■ 네이버 종목뉴스 수집  {now:%Y-%m-%d %H:%M} KST  대상 {len(codes)}종목")
+    deep = "--deep" in sys.argv
+    args = [a for a in sys.argv[1:] if a.isdigit()]
+    codes = universe(int(args[0]) if args else 800)
+    print(f"■ 네이버 종목뉴스 수집  {now:%Y-%m-%d %H:%M} KST  대상 {len(codes)}종목"
+          f"{'  [소급 모드]' if deep else ''}")
 
     rows, fails = [], []
     for i, c in enumerate(codes, 1):
         try:
             got = 0
-            for pg in range(1, MAX_PAGE + 1):
+            for pg in range(1, (DEEP_PAGE if deep else MAX_PAGE) + 1):
                 d = fetch(c, pg)
                 items = [it for grp in d for it in grp.get("items", [])]
                 if not items:
@@ -95,10 +110,11 @@ def main():
                                      article=f"{it.get('officeId')}/{it.get('articleId')}",
                                      office=it.get("officeName"),
                                      title=it.get("titleFull") or it.get("title")))
-                # 전일 이전 기사까지 내려왔으면 그만 (당일치만 필요하다)
-                oldest = min((it.get("datetime") or "9" * 12) for it in items)
-                if oldest[:8] < now.strftime("%Y%m%d"):
-                    break
+                # 일상 수집은 당일치만 필요하다. 소급(--deep)은 풀이 빌 때까지.
+                if not deep:
+                    oldest = min((it.get("datetime") or "9" * 12) for it in items)
+                    if oldest[:8] < now.strftime("%Y%m%d"):
+                        break
                 time.sleep(PAUSE)
             if got == 0:
                 fails.append(dict(code=c, error="0건"))

@@ -29,6 +29,23 @@ def csv(f):
     return pd.read_csv(os.path.join(RESULTS, f))
 
 
+def sect(head):
+    """REPORT.md 에서 한 절만 잘라낸다.
+
+    §4.8 과 §4.9 는 행 이름이 겹친다('없음', '1건', '관측창 내 ...').
+    전체에서 정규식을 돌리면 먼저 나오는 절의 표를 잡아 엉뚱한 값과 대조한다.
+    실제로 그렇게 6건이 불일치로 떴다. 절 단위로 자른 뒤에 찾는다.
+    """
+    i = REP.find(head)
+    if i < 0:
+        return ""
+    nl = chr(10)
+    j = REP.find(nl + "### ", i + len(head))
+    k = REP.find(nl + "## ", i + len(head))
+    ends = [e for e in (j, k) if e > 0]
+    return REP[i:min(ends)] if ends else REP[i:]
+
+
 def main():
     # ── §4.1 10만원 표 ───────────────────────────────────────────────
     a = csv("answer_RVOL급증.csv").set_index("기법")
@@ -275,6 +292,7 @@ def main():
                 wb.loc[h, "도달률"], tol=0.05)
 
     # ── §4.8 공시 축 ─────────────────────────────────────────────────
+    S48 = sect("### 4.8")
     # 건수별 표 (건수 / 기저선 / 회당 / t / 도달률)
     dc = csv("intraday_dsc_count.csv").set_index("신호")
     for shown, key in (("없음", "공시 없음"), ("1건", "1건"), ("2건", "2건"),
@@ -285,7 +303,7 @@ def main():
         pat = re.escape(shown).replace(r"\ ", r"\s*")
         m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*[\d,]+\s*\|\s*"
                       r"([-+][\d.]+)%\s*\|\s*(?:\*\*)?([-+][\d.]+)%(?:\*\*)?\s*\|\s*"
-                      r"(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|\s*(?:\*\*)?([\d.]+)%", REP)
+                      r"(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|\s*(?:\*\*)?([\d.]+)%", S48)
         if not m:
             BAD.append((f"§4.8 {shown}", "표없음", "REPORT")); continue
         r = dc.loc[key]
@@ -301,7 +319,7 @@ def main():
         shown = {"공급계약": "공급계약·수주"}.get(key, key)
         pat = re.escape(shown).replace(r"\ ", r"\s*")
         m = re.search(r"\|\s*" + pat + r"\s*\|\s*[\d,]+\s*\|\s*([-+][\d.]+)%\s*\|"
-                      r"\s*([-+][\d.]+)%\s*\|\s*([-+][\d.]+)\s*\|", REP)
+                      r"\s*([-+][\d.]+)%\s*\|\s*([-+][\d.]+)\s*\|", S48)
         if not m:
             continue
         chk(f"§4.8 {key} 회당", float(m.group(2)) / 100, dt.loc[key, "회당"], tol=0.05)
@@ -316,7 +334,7 @@ def main():
     for key in dr.index:
         pat = re.escape(key).replace(r"\ ", r"\s*")
         m = re.search(r"\|\s*" + pat + r"\s*\|\s*\d+\s*\|\s*(?:\*\*)?"
-                      r"([-+][\d.]+)(?:\*\*)?\s*\|\s*([-+][\d.]+)%\s*\|", REP)
+                      r"([-+][\d.]+)(?:\*\*)?\s*\|\s*([-+][\d.]+)%\s*\|", S48)
         if not m:
             continue
         chk(f"§4.8 {key} rho", float(m.group(1)), dr.loc[key, "rho표본외"], tol=0.05)
@@ -324,6 +342,44 @@ def main():
         n_rh += 1
     if n_rh < 4:
         BAD.append(("§4.8 rho 대조 건수", n_rh, ">=4"))
+
+    # ── §4.9 뉴스 축 ─────────────────────────────────────────────────
+    S49 = sect("### 4.9")
+    nc = csv("intraday_news_count.csv").set_index("신호")
+    for shown, key in (("없음", "기사 없음"), ("1건", "1건"), ("2~3건", "2~3건"),
+                       ("4건 이상", "4건 이상"),
+                       ("관측창 내 (09~10시)", "관측창 내 (09~10시)"),
+                       ("평소 대비 급증 (≥2배)", "평소 대비 급증 (surp>=2)")):
+        if key not in nc.index:
+            BAD.append((f"§4.9 {shown}", "행없음", key)); continue
+        pat = re.escape(shown).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*[\d,]+\s*\|\s*"
+                      r"([-+][\d.]+)%\s*\|\s*([-+][\d.]+)%\s*\|\s*([-+][\d.]+)\s*\|"
+                      r"\s*(?:\*\*)?([\d.]+)%", S49)
+        if not m:
+            BAD.append((f"§4.9 {shown}", "표없음", "REPORT")); continue
+        r = nc.loc[key]
+        chk(f"§4.9 {shown} 기저선", float(m.group(1)) / 100, r["기저선"], tol=0.05)
+        chk(f"§4.9 {shown} 회당", float(m.group(2)) / 100, r["회당"], tol=0.05)
+        chk(f"§4.9 {shown} t", float(m.group(3)), r["t값"], tol=0.03)
+        chk(f"§4.9 {shown} 도달률", float(m.group(4)) / 100, r["도달률"], tol=0.05)
+
+    # rho 표 — 표본내 상한이 판정 근거다
+    nr = csv("intraday_news_rho.csv").set_index("신호군")
+    n_nr = 0
+    for key in nr.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*\d+\s*\|\s*"
+                      r"(?:\*\*)?([-+][\d.]+)(?:\*\*)?\s*\|\s*([-+][\d.]+)\s*\|"
+                      r"\s*([-+][\d.]+)%\s*\|", S49)
+        if not m:
+            continue
+        chk(f"§4.9 {key} rho표본내", float(m.group(1)), nr.loc[key, "rho표본내"], tol=0.05)
+        chk(f"§4.9 {key} rho표본외", float(m.group(2)), nr.loc[key, "rho표본외"], tol=0.05)
+        chk(f"§4.9 {key} 상위3", float(m.group(3)) / 100, nr.loc[key, "상위3"], tol=0.05)
+        n_nr += 1
+    if n_nr < 5:
+        BAD.append(("§4.9 rho 대조 건수", n_nr, ">=5"))
 
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()

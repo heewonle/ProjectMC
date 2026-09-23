@@ -31,6 +31,7 @@ from run_intraday_signal import (build, realized, daily, summ, show,
                                  SIGNALS, LABEL, SLIP, TARGET)
 
 TRAIN_END0 = "2024-10-01"      # 첫 적용 시점
+MIN_TRAIN = 50_000             # 적합에 필요한 최소 표본. 제한 패널에서는 낮춘다.
 COST = None                    # realized() 안에서 연도별로 처리
 
 
@@ -66,7 +67,7 @@ def logit_fit(X, y, iters=25, ridge=1e-4):
     return w
 
 
-def walkforward(x, target=TARGET):
+def walkforward(x, target=TARGET, start=None):
     """매월 재적합 -> 당월 예측. 세 가지 목적함수를 비교한다."""
     net, hit = realized(x, target)
     x = x.assign(_net=net.values, _hit=hit.astype(float))
@@ -75,14 +76,14 @@ def walkforward(x, target=TARGET):
     rc = [f"r_{c}" for c in SIGNALS]
 
     months = sorted(x["date"].dt.to_period("M").unique())
-    start = pd.Period(TRAIN_END0, "M")
+    start = pd.Period(start or TRAIN_END0, "M")
     preds = []
     for m in months:
         if m < start:
             continue
         tr = x[x["date"].dt.to_period("M") < m]
         te = x[x["date"].dt.to_period("M") == m]
-        if len(tr) < 50_000 or not len(te):
+        if len(tr) < MIN_TRAIN or not len(te):
             continue
         Xtr, Xte = tr[rc].values, te[rc].values
         row = dict(code=te["code"].values, date=te["date"].values,
