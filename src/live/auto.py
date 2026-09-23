@@ -10,6 +10,7 @@ Claude 예약 작업은 첫 Bash 호출에서 권한 승인을 기다리다 멈�
   python src/live/auto.py status           # 상태 요약
   python src/live/auto.py live 2026-10-02  # 그 날을 실전으로 지정
   python src/live/auto.py order            # 주문지 + 체결 기록 템플릿
+  python src/live/auto.py guard            # 선정이 됐는지 감시     (평일 15:25)
 
 매매일 판정·정산 대상 판정을 **스크립트가 스스로** 한다. 그래서 평일마다
 같은 시각에 돌려도 되고, 할 일이 없으면 조용히 끝난다.
@@ -125,6 +126,83 @@ def cmd_pick():
     run(args, "pick")
     if is_live:
         cmd_order()
+
+
+def cmd_guard():
+    """감시 — 매매일에 선정이 제대로 됐는지 **사후에** 확인한다.
+
+    왜 필요한가. 2026-09-23(휴장 5일)에 실제로 당했다. 스케줄러를 16:06 에
+    등록해 그날 15:10 트리거가 애초에 없었고, 선정은 16:05 에 수동으로 돌아
+    'late' 로 기록됐다. 표본 하나를 잃었는데 **아무것도 경고하지 않았다.**
+    auto.py 는 예외를 밖으로 안 던지도록 설계돼 있어(스케줄러 오류창 방지)
+    조용한 실패가 더 잘 숨는다.
+
+    그래서 동시호가가 시작된 뒤 한 번 더 들여다보고, 문제가 있으면
+    **0이 아닌 코드로 끝낸다.** 스케줄러 기록에 빨간 줄이 남는다.
+
+    검사
+      1. 오늘이 매매일인데 realtime 선정 기록이 없다  -> 실패
+      2. 다가오는 실전일에 사전등록이 없다            -> 실패
+      3. 일봉이 최신이 아니다                         -> 경고
+    """
+    now = _dt.datetime.now(KST)
+    today = now.date()
+    bad, warn = [], []
+
+    hit, ndays, nxt = cal.signal(today)
+    if hit:
+        tag = str(today).replace("-", "")
+        jp = os.path.join(source.LIVE, f"select_{tag}.json")
+        if not os.path.exists(jp):
+            bad.append(f"매매일인데 선정 기록이 없다 ({jp})")
+        else:
+            d = json.load(open(jp, encoding="utf-8"))
+            src_ = d.get("source")
+            if src_ != "realtime":
+                bad.append(f"선정 기록이 '{src_}' — 동시호가 전에 못 돌았다 "
+                           f"(run_at {d.get('run_at')})")
+            else:
+                log(f"guard: OK — 오늘 realtime 선정 기록 확인 "
+                    f"(run_at {d.get('run_at')})")
+    else:
+        log(f"guard: 오늘({today})은 매매일이 아님 (휴장 {ndays}일)")
+
+    # 다가오는 실전일 사전등록
+    for ds in sorted(live_dates()):
+        try:
+            dd = _dt.date.fromisoformat(ds)
+        except ValueError:
+            continue
+        if dd < today or (dd - today).days > 14:
+            continue
+        pp = os.path.join(source.LIVE, f"prereg_{ds.replace('-', '')}.json")
+        if not os.path.exists(pp):
+            bad.append(f"실전일 {ds} 사전등록이 없다 ({pp})")
+        else:
+            log(f"guard: OK — 실전일 {ds} 사전등록 있음")
+
+    try:
+        dl = str(source.last_date())[:10]
+        # 필요한 최신 일봉일. 16시 전이면 오늘 봉은 아직 없다(refresh.py 와 같은 규칙).
+        need = today
+        if not (cal.is_trading_day(today) and now.hour >= 16):
+            need -= _dt.timedelta(days=1)
+        while not cal.is_trading_day(need):
+            need -= _dt.timedelta(days=1)
+        if dl < str(need):
+            warn.append(f"일봉 최신 {dl} < 필요 {need}")
+    except Exception as e:
+        warn.append(f"일봉 확인 실패: {type(e).__name__} {e}")
+
+    for w in warn:
+        log(f"guard: [경고] {w}")
+    if bad:
+        for b in bad:
+            log(f"guard: !! {b}")
+        log(f"guard: 실패 {len(bad)}건 — 스케줄러에 비정상 종료로 남긴다")
+        return 1
+    log("guard: 이상 없음")
+    return 0
 
 
 def cmd_settle():
@@ -273,16 +351,18 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     cmd = (sys.argv[1] if len(sys.argv) > 1 else "status").lower()
     fns = dict(refresh=cmd_refresh, pick=cmd_pick, settle=cmd_settle,
-               status=cmd_status, live=cmd_live, order=cmd_order)
+               status=cmd_status, live=cmd_live, order=cmd_order,
+               guard=cmd_guard)
     if cmd not in fns:
         print("사용법: python src/live/auto.py "
-              "[refresh|pick|settle|status|live|order]")
+              "[refresh|pick|settle|status|live|order|guard]")
         return 1
     quiet = cmd in ("status", "live", "order")
     if not quiet:
         log(f"=== {cmd} 시작 ===")
+    rc = 0
     try:
-        fns[cmd]()
+        rc = fns[cmd]() or 0
     except Exception as e:
         log(f"!! {cmd} 예외: {type(e).__name__} {e}")
         import traceback
@@ -290,7 +370,7 @@ def main():
             log("  | " + ln)
     if not quiet:
         log(f"=== {cmd} 끝 ===")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

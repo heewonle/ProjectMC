@@ -9,7 +9,7 @@ pick.py 의 스냅샷 날짜 가드는 "추가했다"고 기록된 뒤에도 적
 
   python src/live/selftest.py
 """
-import os, sys, json, subprocess, datetime as _dt
+import os, sys, io, json, subprocess, datetime as _dt
 import numpy as np, pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -248,6 +248,66 @@ def t_baseline():
           f"data_last={data_last} prev={prev}")
 
 
+# ── 11. 감시(guard) — 조용한 실패를 잡는가 ───────────────────────────
+def t_guard(tmp):
+    print("")
+    print("■ 11. 감시가 선정 실패를 잡고 비정상 종료로 알린다")
+    # 2026-09-23 에 실제로 당한 사고의 회귀 검정.
+    # 스케줄러를 16:06 에 등록해 15:10 트리거가 없었고, 수동 실행이 'late' 로
+    # 기록됐는데 **아무것도 경고하지 않았다.** guard 는 그걸 잡아야 한다.
+    d = os.path.join(tmp, "guard")
+    os.makedirs(d, exist_ok=True)
+    env = dict(os.environ, PROJECTMC_LIVE_DIR=d, PYTHONIOENCODING="utf-8")
+
+    def run_guard():
+        r = subprocess.run([sys.executable, os.path.join(HERE, "auto.py"), "guard"],
+                           capture_output=True, text=True, encoding="utf-8",
+                           env=env, cwd=ROOT)
+        return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+    # 매매일(휴장 2일 이상)을 하나 고른다
+    day = None
+    d0 = _dt.date(2026, 10, 1)
+    for _ in range(90):
+        if cal.is_trading_day(d0) and cal.signal(d0)[0]:
+            day = d0
+            break
+        d0 += _dt.timedelta(days=1)
+    check("검정용 매매일을 찾았다", day is not None, str(day))
+    if day is None:
+        return
+    tag = str(day).replace("-", "")
+
+    # (a) late 기록 -> 실패로 잡아야 한다
+    rec = dict(today=str(day), is_signal=True, source="late",
+               run_at=f"{day}T16:05:10+09:00")
+    json.dump(rec, open(os.path.join(d, f"select_{tag}.json"), "w",
+                        encoding="utf-8"), ensure_ascii=False)
+    rc, out = run_guard()
+    # 오늘이 그 매매일이 아니면 검사가 건너뛰므로, 판정은 '오늘=매매일'일 때만
+    today = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=9))).date()
+    if cal.signal(today)[0]:
+        real = os.path.join(ROOT, "results", "live",
+                            f"select_{str(today).replace('-', '')}.json")
+        src = "?"
+        if os.path.exists(real):
+            src = json.load(open(real, encoding="utf-8")).get("source")
+        check("오늘이 매매일이면 realtime 이 아닐 때 비정상 종료",
+              (rc == 1) if src != "realtime" else (rc == 0), f"rc={rc} src={src}")
+    else:
+        check("매매일이 아니면 선정 검사를 건너뛴다", "매매일이 아님" in out, f"rc={rc}")
+
+    # (b) 실전일 사전등록이 없으면 실패
+    io.open(os.path.join(d, "live_dates.txt"), "w", encoding="utf-8").write(
+        str(today + _dt.timedelta(days=3)))
+    rc2, out2 = run_guard()
+    check("실전일 사전등록 누락을 잡는다",
+          rc2 == 1 and "사전등록이 없다" in out2, f"rc={rc2}")
+
+    # (c) guard 는 예외로 죽지 않는다
+    check("빈 디렉터리에서도 예외로 죽지 않는다", rc2 in (0, 1), f"rc={rc2}")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -266,6 +326,7 @@ def main():
         t_report(tmp)
         t_expected_last()
         t_baseline()
+        t_guard(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

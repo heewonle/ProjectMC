@@ -134,11 +134,50 @@ results/figs/*.png                    그림 14종
 |---|---|---|---|
 | `ProjectMC-Settle` | 09:15 | `run_auto.bat settle` | 전 매매일 기록 정산 |
 | `ProjectMC-News-AM` | 10:00 | `run_news.bat` | 뉴스 수집 — **그 시각에 보였다는 증거** |
-| `ProjectMC-Pick` | 15:10 | `run_auto.bat pick` | 매매일이면 종목 선정 |
+| `ProjectMC-Pick` | **15:10, 15:15** | `run_auto.bat pick` | 매매일이면 종목 선정 |
+| `ProjectMC-Guard` | **15:25** | `run_auto.bat guard` | **선정됐는지 감시. 실패면 exit 1** |
 | `ProjectMC-News-PM` | 15:40 | `run_news.bat` | 뉴스 수집 — 당일 전체 |
-| `ProjectMC-Refresh` | 17:10 | `run_auto.bat refresh` | 일봉 갱신 + 자가검정 43건 |
+| `ProjectMC-Refresh` | 17:10 | `run_auto.bat refresh` | 일봉 갱신 + 자가검정 47건 |
 
 **어떤 작업도 주문을 내지 않는다.** 주문과 체결 기록은 사람이 한다(§9.1).
+
+### 선정은 두 번 쏘고, 한 번 더 확인한다
+
+동시호가는 15:20 에 시작한다. 그 전에 선정이 끝나야 표본이 된다.
+그래서 15:10 과 **15:15** 두 번 건다. `cmd_pick` 은 그날 이미 `realtime`
+기록이 있으면 건너뛰므로, 15:10 이 성공하면 15:15 는 조용히 지나간다.
+15:10 이 실패했을 때만 15:15 가 받아낸다.
+
+15:25 의 `guard` 는 **사후 확인**이다. 매매일인데 `realtime` 기록이 없거나
+다가오는 실전일의 사전등록이 빠졌으면 **0이 아닌 코드로 끝내** 스케줄러
+기록에 빨간 줄을 남긴다.
+
+왜 필요한가. **2026-09-23(휴장 5일)에 실제로 당했다.** 스케줄러를 그날
+16:06 에 등록해 15:10 트리거가 애초에 없었고, 선정은 16:05 에 수동으로 돌아
+`late` 로 기록됐다. 표본 하나를 잃었는데 아무것도 경고하지 않았다.
+`auto.py` 는 예외를 밖으로 안 던지도록 설계돼 있어(스케줄러 오류창이 뜨면
+다음 실행이 막힌다) 조용한 실패가 더 잘 숨는다. `guard` 가 그 구멍을 막는다.
+
+### 전원 설정 — 노트북에서 반드시 확인할 것
+
+처음 등록했을 때 `DisallowStartIfOnBatteries` 가 **True** 였다. 이대로면
+**15:10 에 배터리로 돌고 있으면 선정이 통째로 건너뛰어진다.** 실전일에
+이러면 매매가 없다. 세 가지를 전부 고쳐 뒀다.
+
+| 설정 | 값 | 이유 |
+|---|---|---|
+| `DisallowStartIfOnBatteries` | `False` | 배터리여도 실행 |
+| `StartWhenAvailable` | `True` | 시각을 놓쳐도 깨어나면 실행 |
+| `WakeToRun` | `True` | PC 를 깨워서 실행 |
+
+확인:
+```powershell
+Get-ScheduledTask | ? { $_.TaskName -like "ProjectMC-*" } | % {
+  [PSCustomObject]@{ Task=$_.TaskName
+    배터리중지=$_.Settings.DisallowStartIfOnBatteries
+    지나도실행=$_.Settings.StartWhenAvailable
+    PC깨움=$_.Settings.WakeToRun } } | Format-Table -AutoSize
+```
 
 확인·재등록:
 ```powershell
