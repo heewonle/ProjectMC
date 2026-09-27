@@ -467,6 +467,63 @@ def t_index(tmp):
         importlib.reload(_s)
 
 
+# ── 15. 정산 보류 — 재개일 시가가 없으면 쓰지 않는가 ──────────────────
+def t_settle_guard(tmp):
+    print("")
+    print("■ 15. 재개일 시가 미도착 시 정산 보류")
+    # settle.py 는 네이버에서 실시간 조회한다. Settle 은 09:15 에 돌고 장은
+    # 09:00 에 열리니 15분 여유뿐이다. 봉이 아직 없으면 sell_open 이 NaN 이
+    # 되고, 그 상태로 settle_*.json 을 쓰면 cmd_settle 이 '정산됨'으로 보고
+    # **다시는 시도하지 않는다.** 깨진 기록이 영구히 남는다.
+    import importlib
+    import settle as _st
+    importlib.reload(_st)
+
+    # bars() 를 갈아끼워 '재개일 봉이 없는' 상황을 만든다
+    real_bars = _st.bars
+    d = os.path.join(tmp, "sg")
+    os.makedirs(d, exist_ok=True)
+
+    def fake_no_resume(code, start, end):
+        return pd.DataFrame({"date": [start], "open": [1000.0], "high": [1010.0],
+                             "low": [990.0], "close": [1000.0],
+                             "volume": [1000], "frgn": [0.0]})
+
+    tag = "20260923"
+    sel = os.path.join(_st.LIVE, f"select_{tag}.csv")
+    if not os.path.exists(sel):
+        check("검정용 선정 로그 존재", False, f"{sel} 없음")
+        return
+    try:
+        _st.bars = fake_no_resume
+        t, out = _st.settle(tag)
+        need = t[t["qty"] > 0]
+        miss = int(need["sell_open"].isna().sum())
+        check("재개일 봉이 없으면 sell_open 이 결측이다", miss == len(need),
+              f"{miss}/{len(need)}")
+        check("그 경우 model_mean 도 결측이다", pd.isna(out.get("model_mean")),
+              str(out.get("model_mean")))
+    finally:
+        _st.bars = real_bars
+
+    # main() 이 실제로 파일을 안 쓰는지 — 서브프로세스로 확인
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    before = os.path.exists(os.path.join(_st.LIVE, f"settle_{tag}.json"))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "settle.py"), tag],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env=env, cwd=ROOT)
+    after = os.path.exists(os.path.join(_st.LIVE, f"settle_{tag}.json"))
+    out_s = (r.stdout or "") + (r.stderr or "")
+    if before:
+        # 이미 정산된 날이면 이 검정은 의미가 없다 (정상 경로를 타야 한다)
+        check("이미 정산된 기록은 정상 처리된다", r.returncode == 0, f"rc={r.returncode}")
+    else:
+        check("시가 미도착이면 종료코드 2", r.returncode == 2, f"rc={r.returncode}")
+        check("시가 미도착이면 파일을 쓰지 않는다", not after, f"생성됨={after}")
+        check("이유를 로그로 남긴다", "시가를 아직 못 받았다" in out_s,
+              out_s.strip().split(chr(10))[-1][:60] if out_s else "(출력 없음)")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -489,6 +546,7 @@ def main():
         t_settle_when(tmp)
         t_track(tmp)
         t_index(tmp)
+        t_settle_guard(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

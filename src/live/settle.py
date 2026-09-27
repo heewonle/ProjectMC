@@ -105,6 +105,25 @@ def main():
             return
         tag = c[-1][7:15]
     t, out = settle(tag)
+
+    # ── 재개일 시가가 없으면 정산하지 않는다 ─────────────────────────
+    # bars() 는 네이버에서 실시간 조회하는데, 장 시작 전이나 데이터 지연이
+    # 있으면 재개일 봉이 아직 없다. 그러면 sell_open 이 NaN 이 되고
+    # model_net 도 NaN 이 된다. **그 상태로 settle_*.json 을 쓰면
+    # cmd_settle 이 '이미 정산됨'으로 보고 다시는 시도하지 않는다** —
+    # 깨진 기록이 영구히 남는다.
+    #
+    # Settle 은 09:15 에 돌고 장은 09:00 에 열린다. 15분 여유뿐이라
+    # 실제로 걸릴 수 있는 구간이다. 그래서 쓰기 전에 막는다.
+    need = t[t["qty"] > 0] if "qty" in t else t
+    miss = need["sell_open"].isna().sum() if len(need) else 0
+    if miss or (len(need) and pd.isna(out.get("model_mean"))):
+        print(f"!! 재개일({out['resume']}) 시가를 아직 못 받았다 "
+              f"(매수 {len(need)}종목 중 {miss}종목 결측).")
+        print("   정산을 **쓰지 않고** 끝낸다. 다음 실행에서 다시 시도한다.")
+        print("   (여기서 파일을 쓰면 '정산됨'으로 표시돼 영구히 재시도가 막힌다)")
+        return 2
+
     pd.set_option("display.width", 200, "display.unicode.east_asian_width", True)
     print("=" * 78)
     print(f"■ 정산  매수 {out['buy_date']} → 매도 {out['resume']} "
@@ -131,4 +150,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # 반환값을 종료코드로 넘긴다. 2 = 재개일 시가 미도착(정산 보류).
+    sys.exit(main() or 0)
