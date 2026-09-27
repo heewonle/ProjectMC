@@ -51,27 +51,40 @@ SLIP = 0.0010          # 편도. 월 1회 동시호가라 단타보다 유리하
 CLEAN_FROM = "2024-01-01"   # 상장폐지 보정이 된 구간
 
 
-def load_with_delisted():
-    """상장폐지 종목이 패널에 있는지 확인한다.
+def load_with_delisted(include=True):
+    """상장폐지 종목을 합친다. 빠뜨리면 생존편향이 그대로 남는다.
 
-    daily_long 은 **이미** 2024~2026 상폐 84종목을 담고 있다(별도 합산 불필요).
-    문제는 그 이전이다 — 2015~2023 에 상폐된 종목은 유니버스 목록 자체에
-    없어서 받지도 못했다. 그 구간은 생존편향이 남는다.
+    daily_long 은 2024~2026 상폐 84종목만 담고 있었다. 2015~2023 에 상폐된
+    종목은 유니버스 목록 자체에 없어 받지도 못했고, 그래서 §5.8 초판은
+    그 구간에 생존편향이 남은 채로 돌았다.
+
+    `fetch_delisted_full.py` 가 KIND 차집합(1,853종목)에서 일봉이 있는
+    **609종목**을 받아 왔다. 그중 525종목이 기존 패널에 없던 것이다.
+
+    include=False 면 합치지 않는다 — **편향의 크기를 재기 위해** 같은 코드로
+    두 번 돌릴 수 있어야 한다.
     """
     d = load_clean()
-    p = os.path.join(RAW_D, "delisted_daily.parquet")
+    p = os.path.join(RAW_D, "delisted_full.parquet")
+    if not include:
+        print("  [생존편향 비교용] 상폐 종목을 **넣지 않고** 돌린다")
+        return d.sort_values(["code", "date"]).reset_index(drop=True)
     if os.path.exists(p):
         x = pd.read_parquet(p)
-        have = len(set(x["code"].astype(str)) & set(d["code"].astype(str)))
-        print(f"  상장폐지 종목: 패널에 {have}/{x['code'].nunique()}종목 포함 "
-              f"(전부 {CLEAN_FROM} 이후 상폐분)")
-        print(f"  ** 2015~2023 상폐분은 유니버스에 애초에 없다 — "
-              f"그 구간 생존편향은 남는다 **")
+        x["date"] = pd.to_datetime(x["date"])
+        new = set(x["code"].astype(str)) - set(d["code"].astype(str))
+        add = x[x["code"].isin(new)][d.columns]
+        d = pd.concat([d, add], ignore_index=True)
+        print(f"  상장폐지 {len(new)}종목 / {len(add):,}행 추가 "
+              f"(전체 {x['code'].nunique()}종목 중 기존 패널에 없던 것)")
+    else:
+        print(f"  !! {p} 가 없다 — 생존편향이 남은 채로 돌아간다.")
+        print(f"     먼저: python src/fetch_delisted_full.py")
     return d.sort_values(["code", "date"]).reset_index(drop=True)
 
 
-def monthly_panel():
-    d = load_with_delisted()
+def monthly_panel(include_delisted=True):
+    d = load_with_delisted(include_delisted)
     d["ym"] = d["date"].dt.to_period("M")
     g = d.groupby("code", sort=False)
     d["val"] = d["close"] * d["volume"]
@@ -230,7 +243,8 @@ def bench(lo, hi):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     pd.set_option("display.width", 220, "display.unicode.east_asian_width", True)
-    p = monthly_panel()
+    inc = "--no-delisted" not in sys.argv
+    p = monthly_panel(inc)
     lo, hi = p["date"].min().date(), p["date"].max().date()
     print(f"■ 장기 팩터 검정  월 재조정 / {lo} ~ {hi} / "
           f"{p['ym'].nunique()}개월 / 월평균 {len(p)/p['ym'].nunique():.0f}종목")
@@ -260,7 +274,12 @@ def main():
     print(f"■ 1. 전체기간 — 상위20종목 동일가중, 월 재조정  "
           f"(다중검정 문턱 t >= {thr:.2f})")
     print("=" * 118)
-    print("  ** 2015~2023 은 상장폐지 보정이 안 돼 있다. 생존편향이 남아 있다. **")
+    if inc:
+        print("  ** 상장폐지 609종목 포함. 다만 KIND 목록에 상폐 **사유**가 없어")
+        print("     부실 상폐와 합병이 섞여 있고, 마지막 종가까지의 수익률을 쓰므로")
+        print("     부실 상폐에는 여전히 낙관적이다(잔여 편향 방향 = 수익률 과대). **")
+    else:
+        print("  ** [--no-delisted] 상폐 종목을 뺀 결과다. 생존편향이 그대로 있다. **")
     show(t.drop(columns=["팩터"]))
 
     # ── 상장폐지 보정 구간 ───────────────────────────────────────────
@@ -277,15 +296,17 @@ def main():
     t2 = pd.DataFrame(rows2).sort_values("월평균", ascending=False)
     print()
     print("=" * 118)
-    print(f"■ 2. 상장폐지 보정 구간만 ({CLEAN_FROM}~) — 부호가 갈리면 위가 편향이다")
+    print(f"■ 2. {CLEAN_FROM}~ 구간만 — 최근 구간과 전체기간이 갈리는지")
     print("=" * 118)
     if len(t2):
         show(t2.drop(columns=["팩터"]))
         j = t.set_index("팩터")[["월평균", "t값"]].join(
             t2.set_index("팩터")[["월평균", "t값"]], rsuffix="_보정")
         j["부호일치"] = np.sign(j["월평균"]) == np.sign(j["월평균_보정"])
-        print(f"\n  부호 일치 {int(j['부호일치'].sum())}/{len(j)}종. "
-              f"불일치는 생존편향 의심.")
+        print(f"  부호 일치 {int(j['부호일치'].sum())}/{len(j)}종.")
+        print("  ** 양쪽 다 상폐 종목을 포함하므로 이 불일치는 생존편향이 아니라")
+        print("     기간 효과다 (2024~는 강세장 32개월뿐). 편향만 보려면")
+        print("     --no-delisted 로 돌려 비교할 것. **")
         bad = j[~j["부호일치"]]
         for f, r in bad.iterrows():
             print(f"    [X] {LABEL.get(f,f)}: 전체 {r['월평균']*100:+.3f}% vs "
@@ -308,7 +329,8 @@ def main():
     if rows3:
         show(pd.DataFrame(rows3))
 
-    for nm, tt in (("factors_full", t), ("factors_clean", t2)):
+    suf = "" if inc else "_nodelist"
+    for nm, tt in ((f"factors_full{suf}", t), (f"factors_clean{suf}", t2)):
         if len(tt):
             tt.to_csv(os.path.join(RESULTS, f"{nm}.csv"), index=False,
                       encoding="utf-8-sig")
