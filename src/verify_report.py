@@ -417,6 +417,37 @@ def main():
     if n_p < 3:
         BAD.append(("§5.8 조합 대조 건수", n_p, ">=3"))
 
+    # ── §5.9 선별 천장·필터 ──────────────────────────────────────────
+    S59 = sect("### 5.9")
+    cp_ = csv("closure_ceiling_pick.csv").set_index("선별")
+    n_c = 0
+    for key in cp_.index:
+        short = key.replace("**", "")
+        pat = re.escape(short).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|", S59)
+        if not m:
+            continue
+        chk(f"§5.9 {short} 회당", float(m.group(1)) / 100, cp_.loc[key, "회당"], tol=0.05)
+        n_c += 1
+    if n_c < 3:
+        BAD.append(("§5.9 천장 대조 건수", n_c, ">=3"))
+
+    cf = csv("closure_filter_grid.csv").set_index("전략")
+    n_g = 0
+    for key in cf.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*" + pat + r"\s*\|\s*([-+][\d.]+)%\s*\|\s*"
+                      r"([-+][\d.]+)%p\s*\|\s*([-+][\d.]+)\s*\|", S59)
+        if not m:
+            continue
+        chk(f"§5.9 {key} 회당", float(m.group(1)) / 100, cf.loc[key, "회당"], tol=0.05)
+        chk(f"§5.9 {key} 개선", float(m.group(2)) / 100, cf.loc[key, "개선"], tol=0.10)
+        chk(f"§5.9 {key} 개선t", float(m.group(3)), cf.loc[key, "개선t"], tol=0.05)
+        n_g += 1
+    if n_g < 3:
+        BAD.append(("§5.9 필터 대조 건수", n_g, ">=3"))
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
