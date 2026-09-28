@@ -524,6 +524,77 @@ def t_settle_guard(tmp):
               out_s.strip().split(chr(10))[-1][:60] if out_s else "(출력 없음)")
 
 
+# ── 16. 실전 경로 전체 — 주문지 -> 체결가 -> T1 ───────────────────────
+def t_live_chain(tmp):
+    print("")
+    print("■ 16. 실전 경로 (주문지 -> 체결기록 -> T1 산출)")
+    # 10/2 첫 실전까지 이 경로가 한 번도 안 돌아봤다. 그날 처음 돌다가
+    # 깨지면 관측을 잃는다. 모의 기록을 실전으로 가장해 끝까지 태운다.
+    import shutil, importlib
+    d = os.path.join(tmp, "live")
+    os.makedirs(d, exist_ok=True)
+    src = os.path.join(ROOT, "results", "live")
+    tag = "20260923"
+    need = [f"select_{tag}.csv", f"select_{tag}.json", f"settle_{tag}.csv"]
+    if not all(os.path.exists(os.path.join(src, f)) for f in need):
+        check("검정용 기록 존재", False, f"{need} 중 일부 없음")
+        return
+    for f in need:
+        shutil.copy(os.path.join(src, f), os.path.join(d, f))
+    j = json.load(open(os.path.join(d, f"select_{tag}.json"), encoding="utf-8"))
+    j["mode"], j["source"] = "live", "realtime"
+    json.dump(j, open(os.path.join(d, f"select_{tag}.json"), "w",
+                      encoding="utf-8"), ensure_ascii=False)
+
+    env = dict(os.environ, PROJECTMC_LIVE_DIR=d, PYTHONIOENCODING="utf-8")
+
+    # (1) 주문지 + 체결 템플릿
+    r = subprocess.run([sys.executable, os.path.join(HERE, "auto.py"), "order",
+                        "2026-09-23"], capture_output=True, text=True,
+                       encoding="utf-8", env=env, cwd=ROOT)
+    out = (r.stdout or "") + (r.stderr or "")
+    fp = os.path.join(d, f"fills_{tag}.csv")
+    check("주문지가 나온다", "주문지" in out and "동시호가" in out)
+    check("체결 템플릿이 생성된다", os.path.exists(fp))
+    check("안내 경로가 샌드박스를 가리킨다", "results/live/" not in out.replace(chr(92), "/")
+          or d.replace(chr(92), "/") in out.replace(chr(92), "/"),
+          "하드코딩 경로가 남아 있다")
+
+    # (2) 체결가를 채우고 정산 -> T1 입력이 생기는가
+    t = pd.read_csv(os.path.join(d, f"settle_{tag}.csv"), dtype={"code": str})
+    tr = t[t["traded"]]
+    with open(fp, "w", encoding="utf-8-sig", newline="") as f:
+        f.write("code,buy_fill,sell_fill,qty" + chr(10))
+        for _, x in tr.iterrows():
+            f.write(f"{x['code']},{round(x['buy_close']*1.001)},"
+                    f"{round(x['sell_open']*0.999)},{int(x['qty'])}" + chr(10))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "settle.py"), tag],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env=env, cwd=ROOT)
+    sj = json.load(open(os.path.join(d, f"settle_{tag}.json"), encoding="utf-8"))
+    check("정산이 real_mean 을 낸다", "real_mean" in sj, str(list(sj)[-4:]))
+    check("추적오차가 계산된다", "track_err" in sj)
+    check("매수·매도 슬립이 각각 계산된다",
+          "buy_slip" in sj and "sell_slip" in sj)
+    # 매수 +0.1%, 매도 -0.1% 로 채웠으니 부호가 맞아야 한다
+    check("매수 슬립 부호가 맞다", sj.get("buy_slip", 0) > 0, f"{sj.get('buy_slip')}")
+    check("매도 슬립 부호가 맞다", sj.get("sell_slip", 0) < 0, f"{sj.get('sell_slip')}")
+
+    # (3) 리포트에 T1 이 뜨는가
+    r = subprocess.run([sys.executable, os.path.join(HERE, "report.py")],
+                       capture_output=True, text=True, encoding="utf-8",
+                       env=env, cwd=ROOT)
+    rep = (r.stdout or "") + (r.stderr or "")
+    check("리포트에 T1 수치가 나온다",
+          "왕복 마찰 실측" in rep, "미기록 문구가 남아 있다")
+    check("실전 자산 추이가 나온다", "[실전 1회]" in rep or "실전" in rep)
+
+    # (4) 실제 기록을 건드리지 않았다
+    real = json.load(open(os.path.join(src, f"select_{tag}.json"), encoding="utf-8"))
+    check("실제 기록은 그대로다 (mode=paper)", real.get("mode") == "paper",
+          str(real.get("mode")))
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -547,6 +618,7 @@ def main():
         t_track(tmp)
         t_index(tmp)
         t_settle_guard(tmp)
+        t_live_chain(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

@@ -146,7 +146,9 @@ def main():
     t.to_csv(os.path.join(LIVE, f"settle_{tag}.csv"), index=False, encoding="utf-8-sig")
     json.dump(out, open(os.path.join(LIVE, f"settle_{tag}.json"), "w",
                         encoding="utf-8"), ensure_ascii=False, indent=1)
-    print(f"\n  저장: results/live/settle_{tag}.csv")
+    # 실제 저장 경로를 찍는다. PROJECTMC_LIVE_DIR 로 샌드박스에 돌릴 때
+    # "results/live/..." 라고 나오면 실제 기록을 덮은 줄 알고 놀란다.
+    print(f"\n  저장: {os.path.join(LIVE, f'settle_{tag}.csv')}")
 
 
 if __name__ == "__main__":

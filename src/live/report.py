@@ -95,7 +95,8 @@ def main():
     all_f = pd.concat([t for t in usable.values() if "buy_slip" in t], ignore_index=True) \
         if any("buy_slip" in t for t in usable.values()) else None
     if all_f is None or all_f["buy_slip"].notna().sum() == 0:
-        print("  실제 체결가 미기록. results/live/fills_<매매일>.csv 를 채우면 계산된다.")
+        print(f"  실제 체결가 미기록. {os.path.join(LIVE, 'fills_<매매일>.csv')} 를 "
+              f"채우면 계산된다.")
     else:
         f = all_f[all_f["buy_slip"].notna()]
         for lab, key in (("매수(종가 대비)", "buy_slip"), ("매도(시가 대비)", "sell_slip")):

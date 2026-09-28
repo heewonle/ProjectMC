@@ -243,7 +243,7 @@ def main():
     pool.to_csv(os.path.join(LIVE, f"select_{tag}.csv"), index=False, encoding="utf-8-sig")
     json.dump(meta, open(os.path.join(LIVE, f"select_{tag}.json"), "w",
                          encoding="utf-8"), ensure_ascii=False, indent=1)
-    print(f"\n  저장: results/live/select_{tag}.csv")
+    print(f"\n  저장: {os.path.join(LIVE, f'select_{tag}.csv')}")
     return pool
 
 

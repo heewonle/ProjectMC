@@ -465,7 +465,7 @@ def human_todo(now):
         fp = os.path.join(source.LIVE, f"fills_{tag}.csv")
         if dd == today and os.path.exists(sp) and not os.path.exists(fp):
             out.append(f"{ds} 실전 — 15:20 동시호가에 **직접 매수 주문**. "
-                       f"주문지: results/live/select_{tag}.csv")
+                       f"주문지: {os.path.join(source.LIVE, f'select_{tag}.csv')}")
         elif dd > today:
             out.append(f"{ds} 실전 예정 — 그날 15:20 에 직접 주문해야 한다 "
                        f"(자동 주문 없음)")
@@ -477,7 +477,8 @@ def human_todo(now):
         tag = os.path.basename(p)[7:15]
         if not os.path.exists(os.path.join(source.LIVE, f"fills_{tag}.csv")):
             out.append(f"{j.get('today')} 체결가 미기록 — "
-                       f"results/live/fills_{tag}.csv 를 채워야 T1 이 계산된다")
+                       f"{os.path.join(source.LIVE, f'fills_{tag}.csv')} 를 "
+                       f"채워야 T1 이 계산된다")
     return out
 
 
