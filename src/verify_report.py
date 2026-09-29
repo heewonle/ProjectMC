@@ -517,6 +517,15 @@ def main():
             chk(f"§6.5 {short} 개인", float(m.group(1)) / 100, fc.loc[key, "개인"], tol=0.06)
             chk(f"§6.5 {short} 기관", float(m.group(2)) / 100, fc.loc[key, "기관"], tol=0.06)
 
+    # ── §7-6 생존편향 크기 ───────────────────────────────────────────
+    sv = csv("survivorship_closure.csv").set_index("선별")
+    for key in sv.index:
+        n = key.replace("휴장 프리미엄 상위", "")
+        m = re.search(r"상위" + n + r"\s*([-+][\d.]+)%p", REP)
+        if m:
+            chk(f"§7-6 상위{n} 차이", float(m.group(1)) / 100,
+                sv.loc[key, "차이"], tol=0.10)
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
