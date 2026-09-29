@@ -448,6 +448,32 @@ def main():
     if n_g < 3:
         BAD.append(("§5.9 필터 대조 건수", n_g, ">=3"))
 
+    # ── §5.6 순위 역전 ───────────────────────────────────────────────
+    S56 = sect("### 5.6")
+    rs = csv("reversal_slope.csv").set_index("조건")
+    n_r = 0
+    for key in rs.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*" + pat + r"\s*\|\s*\d+\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*([-+][\d.]+)\s*\|", S56)
+        if not m:
+            continue
+        chk(f"§5.6 {key} 기울기", float(m.group(1)) / 100, rs.loc[key, "기울기"], tol=0.05)
+        chk(f"§5.6 {key} t", float(m.group(2)), rs.loc[key, "t값"], tol=0.03)
+        n_r += 1
+    if n_r < 2:
+        BAD.append(("§5.6 기울기 대조 건수", n_r, ">=2"))
+    ry = csv("reversal_yearly.csv")
+    neg = int((ry["기울기"] < 0).sum())
+    m = re.search(r"12년 중 \*\*(\d+)년\*\*", S56)
+    if m:
+        chk("§5.6 역전 연도 수", float(m.group(1)), float(neg), tol=0)
+    rj = csv("reversal_jackknife.csv")
+    m = re.search(r"범위가 \+([\d.]+) ~ \+([\d.]+)%p", S56)
+    if m:
+        chk("§5.6 잭나이프 최소", float(m.group(1)) / 100, rj["차이"].min(), tol=0.02)
+        chk("§5.6 잭나이프 최대", float(m.group(2)) / 100, rj["차이"].max(), tol=0.02)
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
