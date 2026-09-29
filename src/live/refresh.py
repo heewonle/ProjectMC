@@ -78,7 +78,27 @@ def main():
         print("수집 실패 — 네트워크/차단 확인 필요")
         return
     new = pd.concat(out, ignore_index=True)
-    print(f"  수집 {len(new):,}행 / 실패 {len(fails)}종목 / {time.time()-t0:.0f}초")
+
+    # 상장폐지 종목은 새 데이터가 없는 것이 **정상**이다. 그런데 매일
+    # "실패 77종목"으로 찍히면 진짜 실패가 거기 숨는다 — 늘 뜨는 경고는
+    # 곧 안 보이는 경고가 된다. 그래서 둘을 갈라서 센다.
+    dl = set()
+    dp = os.path.join(RAW_D, "delisted_full.parquet")
+    if os.path.exists(dp):
+        try:
+            dl = set(pd.read_parquet(dp, columns=["code"])["code"].astype(str))
+        except Exception:
+            pass
+    gone = [c for c in fails if str(c) in dl]
+    real = [c for c in fails if str(c) not in dl]
+    msg = f"  수집 {len(new):,}행 / {time.time()-t0:.0f}초"
+    if gone:
+        msg += f" / 상폐라 데이터 없음 {len(gone)}종목(정상)"
+    if real:
+        msg += f" / **실패 {len(real)}종목**"
+    print(msg)
+    if real:
+        print(f"    실패 종목: {real[:10]}{' …' if len(real) > 10 else ''}")
 
     # ── 수정주가 변경 감지: 겹치는 날짜의 종가 대조 ──────────────────
     # 최근 2거래일의 불일치는 분할이 아니라 '미완성 봉'이다. 원본 수집이

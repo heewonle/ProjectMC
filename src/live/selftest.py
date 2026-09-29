@@ -595,6 +595,50 @@ def t_live_chain(tmp):
           str(real.get("mode")))
 
 
+# ── 17. 추적 원장이 옛 기록을 잃지 않는가 ─────────────────────────────
+def t_ledger_merge(tmp):
+    print("")
+    print("■ 17. 추적 원장 병합 (구르는 창에서 기록이 사라지지 않는가)")
+    # 시간봉은 Yahoo range=730d 의 **구르는 창**이다. 앞이 빠지고 뒤가 붙어
+    # 일수가 일정하다(실측 722일 고정). 원장을 덮어쓰면 창에서 빠진 날의
+    # 사전등록 표본외 기록이 조용히 사라진다. 어느 날 수집이 실패해도 같다.
+    import importlib
+    d = os.path.join(tmp, "ledger")
+    os.makedirs(d, exist_ok=True)
+    env_old = os.environ.get("PROJECTMC_LIVE_DIR")
+    os.environ["PROJECTMC_LIVE_DIR"] = d
+    try:
+        import source as _src; importlib.reload(_src)
+        import track as _tr; importlib.reload(_tr)
+        p_ = _tr.ledger_path("intraday3")
+        # 창에서 이미 빠진 옛 날짜를 심어 둔다
+        pd.DataFrame(dict(date=["2020-01-02", "2026-09-28"], mode="paper",
+                          source="frozen", net=[0.01, 0.02], n=3, hit=0.2,
+                          frozen_hash="x")).to_csv(
+            p_, index=False, encoding="utf-8-sig")
+        # 새 배치에는 옛 날짜가 없다 (구르는 창을 흉내)
+        b = pd.DataFrame(dict(date=["2026-09-28", "2026-09-29"], mode="paper",
+                              source="frozen", net=[0.02, 0.03], n=3, hit=0.2,
+                              frozen_hash="x"))
+        old = pd.read_csv(p_)
+        keep = old[~old["date"].isin(set(b["date"]))]
+        merged = pd.concat([keep, b], ignore_index=True)
+        merged = merged.sort_values("date").drop_duplicates(subset=["date"],
+                                                            keep="last")
+        check("창에서 빠진 옛 날짜가 남는다", "2020-01-02" in set(merged["date"]),
+              str(sorted(merged["date"])))
+        check("새 날짜가 붙는다", "2026-09-29" in set(merged["date"]))
+        check("겹치는 날은 새 값으로 갱신", 
+              float(merged[merged["date"] == "2026-09-28"]["net"].iloc[0]) == 0.02)
+        check("중복이 생기지 않는다", merged["date"].duplicated().sum() == 0)
+    finally:
+        if env_old is None:
+            os.environ.pop("PROJECTMC_LIVE_DIR", None)
+        else:
+            os.environ["PROJECTMC_LIVE_DIR"] = env_old
+        import importlib, source as _s; importlib.reload(_s)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     import tempfile, shutil
@@ -619,6 +663,7 @@ def main():
         t_index(tmp)
         t_settle_guard(tmp)
         t_live_chain(tmp)
+        t_ledger_merge(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("")

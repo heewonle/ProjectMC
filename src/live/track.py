@@ -231,7 +231,19 @@ def cmd_append():
         b = append_intraday3(frozen)
         if b is not None and len(b):
             b["frozen_hash"] = frozen["hash"]
-            b.to_csv(ledger_path("intraday3"), index=False, encoding="utf-8-sig")
+            # **덮어쓰지 않고 합친다.** 시간봉이 Yahoo range=730d 의 구르는
+            # 창이라 오래된 날이 패널에서 빠진다. 그대로 덮으면 사전등록된
+            # 표본외 기록이 조용히 사라진다. 어느 날 수집이 실패해도 마찬가지다.
+            p = ledger_path("intraday3")
+            if os.path.exists(p):
+                try:
+                    old = pd.read_csv(p)
+                    keep = old[~old["date"].isin(set(b["date"]))]
+                    b = pd.concat([keep, b], ignore_index=True)
+                except Exception as e:
+                    print(f"intraday3: 기존 원장 병합 실패 ({e}) — 덮어쓴다")
+            b = b.sort_values("date").drop_duplicates(subset=["date"], keep="last")
+            b.to_csv(p, index=False, encoding="utf-8-sig")
             out["intraday3"] = len(b)
     try:
         c = append_index()
