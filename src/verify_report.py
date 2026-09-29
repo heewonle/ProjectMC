@@ -474,6 +474,49 @@ def main():
         chk("§5.6 잭나이프 최소", float(m.group(1)) / 100, rj["차이"].min(), tol=0.02)
         chk("§5.6 잭나이프 최대", float(m.group(2)) / 100, rj["차이"].max(), tol=0.02)
 
+    # ── §6.5 투자자 수급 ─────────────────────────────────────────────
+    S65 = sect("### 6.5")
+    fe = csv("flows_explain.csv").set_index("주체")
+    n_f = 0
+    for key in fe.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"(?:\*\*)?\s*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)(?:\*\*)?\s*\|\s*([-+][\d.]+)%\s*\|"
+                      r"\s*([-+][\d.]+)%\s*\|", S65)
+        if not m:
+            continue
+        chk(f"§6.5 {key} rho", float(m.group(1)), fe.loc[key, "rho"], tol=0.03)
+        chk(f"§6.5 {key} 상위30", float(m.group(2)) / 100, fe.loc[key, "상위30"], tol=0.05)
+        chk(f"§6.5 {key} 하위30", float(m.group(3)) / 100, fe.loc[key, "하위30"], tol=0.05)
+        n_f += 1
+    if n_f < 3:
+        BAD.append(("§6.5 설명 대조 건수", n_f, ">=3"))
+
+    fp = csv("flows_predict.csv").set_index("신호")
+    n_p2 = 0
+    for key in fp.index:
+        pat = re.escape(key).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*" + pat + r"\s*\|\s*([-+][\d.]+)\s*\|\s*"
+                      r"([-+][\d.]+)%\s*\|", S65)
+        if not m:
+            continue
+        chk(f"§6.5 {key} rho", float(m.group(1)), fp.loc[key, "rho"], tol=0.05)
+        chk(f"§6.5 {key} 회당", float(m.group(2)) / 100, fp.loc[key, "회당"], tol=0.05)
+        n_p2 += 1
+    if n_p2 < 3:
+        BAD.append(("§6.5 예측 대조 건수", n_p2, ">=3"))
+
+    fc = csv("flows_composition.csv").set_index("집단")
+    for key in fc.index:
+        short = key.split(" (")[0]
+        pat = re.escape(short).replace(r"\ ", r"\s*")
+        m = re.search(r"\|\s*(?:\*\*)?" + pat + r"[^|]*\|\s*(?:\*\*)?"
+                      r"([-+][\d.]+)%(?:\*\*)?\s*\|\s*([-+][\d.]+)%\s*\|"
+                      r"\s*([-+][\d.]+)%\s*\|", S65)
+        if m:
+            chk(f"§6.5 {short} 개인", float(m.group(1)) / 100, fc.loc[key, "개인"], tol=0.06)
+            chk(f"§6.5 {short} 기관", float(m.group(2)) / 100, fc.loc[key, "기관"], tol=0.06)
+
     # ── 결과 출력 ────────────────────────────────────────────────────
     print()
     print("=" * 78)
