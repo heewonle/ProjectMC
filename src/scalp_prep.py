@@ -7,6 +7,8 @@
    - 네이버 분봉에는 넥스트레이드 애프터마켓(15:30~20:00)이 섞여 온다 → 제거.
    - 15:20~15:29 는 종가 동시호가라 봉이 없다. 15:30 봉(종가 단일가)은 별도 열로 보관.
 3) 5분봉(Yahoo, 60일)도 같은 규칙으로 패널화한다 — 1분봉 6일의 표본 부족을 보완하는 2층.
+   전 종목 5분봉(fetch_5m_all)을 쓴다. 이전 판의 723종목 풀은 '그 기간에 뜨거워진 종목'이라 사후선택이었다.
+4) 전일 종가는 KRX 종가(Yahoo 일봉)다. 네이버 일봉 종가는 NXT 애프터마켓 최종가라 갭·상한가 기준이 틀어진다.
 
 유니버스 (모두 D-1 종가까지의 정보만):
   inplay : 전일 거래대금 상위 30 ∪ 전일 RVOL(거래대금/20일평균) 상위 30   ← 스캘퍼가 실제로 보는 종목
@@ -61,6 +63,17 @@ def refresh_daily(end):
     return d
 
 
+def krx_daily():
+    """KRX 종가 기준 일봉(Yahoo). 네이버 일봉 종가는 NXT 애프터마켓 최종가라 전일종가·갭·상한가 기준으로 못 쓴다."""
+    p = os.path.join(INTERIM, "krx_daily_yahoo.parquet")
+    if not os.path.exists(p):
+        import fetch_krx_close
+        fetch_krx_close.main()
+    d = pd.read_parquet(p)
+    u = pd.read_csv(os.path.join(INTERIM, "universe.csv"), dtype={"itemCode": str})
+    return d.merge(u[["itemCode", "market"]].rename(columns={"itemCode": "code"}), on="code", how="left")
+
+
 def universe(d, days):
     d = d.sort_values(["code", "date"]).copy()
     d["halt"] = (d["open"] == 0) | (d["volume"] == 0)       # 함정 1: 정지일은 0으로 온다
@@ -103,9 +116,10 @@ def minute_panel(uni):
 
 
 def five_min_panel(d):
-    b = pd.read_parquet(os.path.join(RAW_H, "bars_5m.parquet"))
+    b = pd.read_parquet(os.path.join(RAW_H, "bars_5m_all.parquet"))   # 전 종목 (사후선택 없음)
     b["dt"] = b["dt"].dt.tz_localize(None)
     b["date"] = b["dt"].dt.normalize()
+    b = b[b["date"] < pd.Timestamp.now().normalize()]
     hm = b["dt"].dt.hour * 100 + b["dt"].dt.minute
     b = b[(hm >= 900) & (hm <= 1515)]           # 15:15 봉 = 15:15~15:20, 동시호가 직전까지
     uni = universe(d, sorted(b["date"].unique()))
@@ -115,7 +129,7 @@ def five_min_panel(d):
 
 def main():
     days = sorted(pd.to_datetime([os.path.basename(f)[:8] for f in glob.glob(os.path.join(RAW_M, "*.parquet"))]))
-    d = refresh_daily(days[-1].strftime("%Y%m%d"))
+    d = krx_daily()
     uni = universe(d, days)
     uni.to_parquet(os.path.join(INTERIM, "scalp_universe_1m.parquet"), index=False)
     m = minute_panel(uni)

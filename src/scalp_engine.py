@@ -198,3 +198,68 @@ class Book:
             out.append(pd.DataFrame({"i": ee, "entry": ent, "exit": px, "gross": gross, "net": net,
                                      "reason": reason, "hold": kx + 1}))
         return pd.concat(out, ignore_index=True)
+
+    def run_custom(self, e, slip, sl_px=None, sl_pct=None, tp_px=None, tp_pct=None, tp_R=None,
+                   exit_flag=None, chunk=2000):
+        """영상 규칙용 청산. 손절·익절을 거래별 절대가격으로 받고, 지표 이탈 청산을 지원한다.
+
+        sl_px / tp_px : 거래별 절대가격 배열(NaN = 없음). sl_pct / tp_pct : 진입가 대비 비율.
+        tp_R          : 손익비 목표. 익절가 = 진입가 + R × (진입가 - 손절가).
+        exit_flag     : 전 패널 봉 단위 bool. 진입 이후 봉 j에서 참이면 **j의 시가**에 판다
+                        (직전 봉 종가에서 이탈을 확인하고 다음 봉 시가에 시장가 매도).
+        한 봉 안의 순서: 이탈 청산(시가) → 손절 → 익절. 사유 1=익절 2=손절 3=장마감 4=이탈.
+        손절가가 진입가 이상인 거래는 성립하지 않으므로 버린다.
+        """
+        e = np.asarray(e, dtype=np.int64)
+        n = len(e)
+        full = lambda x: np.full(n, np.nan) if x is None else np.broadcast_to(np.asarray(x, float), (n,)).copy()
+        sl_px, tp_px = full(sl_px), full(tp_px)
+        out = []
+        W = int((self.end[e] - e).max() + 1) if n else 1
+        ar = np.arange(W)
+        for s in range(0, n, chunk):
+            sl_ = slice(s, s + chunk)
+            ee = e[sl_]
+            tk = self.tick[ee]
+            ent = self.O[ee] + slip * tk
+            sl = sl_px[sl_] if sl_pct is None else ent * (1 - sl_pct)
+            tp = tp_px[sl_]
+            if tp_pct is not None:
+                tp = ent * (1 + tp_pct)
+            if tp_R is not None:
+                tp = ent + tp_R * (ent - sl)
+            ok = ~(sl >= ent)
+            ee, tk, ent, sl, tp = ee[ok], tk[ok], ent[ok], sl[ok], tp[ok]
+            if len(ee) == 0:
+                continue
+            last = self.end[ee]
+            J = ee[:, None] + ar[None, :]
+            valid = J <= last[:, None]
+            Jc = np.where(valid, J, last[:, None])
+            BIG = W + 1
+            first = lambda M: np.where(M.any(1), M.argmax(1), BIG)
+            k_sl = first(valid & (self.L[Jc] <= np.nan_to_num(sl, nan=-1.0)[:, None]))
+            k_tp = first(valid & (self.H[Jc] >= (np.nan_to_num(tp, nan=np.inf) + tk)[:, None]))
+            if exit_flag is not None:
+                F = valid & exit_flag[Jc]
+                F[:, 0] = False
+                k_fl = first(F)
+            else:
+                k_fl = np.full(len(ee), BIG)
+            k_end = last - ee
+            reason = np.select([(k_fl <= k_sl) & (k_fl <= k_tp) & (k_fl <= k_end),
+                                (k_sl <= k_tp) & (k_sl <= k_end),
+                                k_tp <= k_end], [4, 2, 1], 3)
+            kx = np.select([reason == 4, reason == 2, reason == 1], [k_fl, k_sl, k_tp], k_end)
+            jx = ee + kx
+            px_sl = np.where(kx > 0, np.minimum(sl, self.O[jx]), sl) - slip * tk
+            auc = self.auc[jx]
+            px_end = np.where(~np.isnan(auc), auc, self.C[jx] - slip * tk)
+            px = np.select([reason == 4, reason == 2, reason == 1],
+                           [self.O[jx] - slip * tk, px_sl, tp], px_end)
+            out.append(pd.DataFrame({"i": ee, "entry": ent, "exit": px, "gross": px / ent - 1,
+                                     "net": px * (1 - FEE - TAX) / (ent * (1 + FEE)) - 1,
+                                     "reason": reason, "hold": kx + 1}))
+        if not out:
+            return pd.DataFrame(columns=["i", "entry", "exit", "gross", "net", "reason", "hold"])
+        return pd.concat(out, ignore_index=True)
