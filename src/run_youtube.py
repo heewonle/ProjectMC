@@ -74,11 +74,13 @@ def universe_all(d, days):
         x["rvol"] = x["val"] / x["val_ma20"]
         x["rank_rvol"] = x["rvol"].rank(ascending=False)
         x["inplay"] = (x["rank_val"] <= 30) | (x["rank_rvol"] <= 30)
+        x["liquid"] = x["rank_val"] <= 100
         x = x.rename(columns={"close": "p_close"})
         x["date"] = pd.Timestamp(D)
-        rows.append(x[["date", "code", "p_close", "inplay"] + [f"ma{w}" for w in (10, 20, 60, 120)]])
+        rows.append(x[["date", "code", "p_close", "inplay", "liquid"] + [f"ma{w}" for w in (10, 20, 60, 120)]])
     u = pd.concat(rows, ignore_index=True)
-    nx = d[["code", "date", "next_open", "next_date", "open"]].rename(columns={"open": "d_open"})
+    nx = d[["code", "date", "next_open", "next_date", "open", "close"]].rename(
+        columns={"open": "d_open", "close": "d_close"})
     return u.merge(nx, on=["code", "date"], how="left")
 
 
@@ -105,8 +107,15 @@ def base_panel(tier, uni):
     # 지표를 날짜를 넘어 연속으로 계산하려고 한 번이라도 매매가능했던 종목은 모든 날을 남긴다
     m = m[m["code"].isin(set(uni["code"]))]
     m = m.merge(uni, on=["date", "code"], how="left")
-    m["tradable"] = m["p_close"].notna()
     m = m.sort_values(["code", "dt"]).reset_index(drop=True)
+    # 일봉(Yahoo)은 이후 권리락·분할로 수정된 가격이고 분봉은 원가격이다. 같은 날 시가가 안 맞는 종목일은
+    # 전일종가·갭·상한가가 틀어지므로 뺀다(본 연구 함정 4와 같은 원리). 전체의 0.17%.
+    o_first = m.groupby(["code", "date"])["open"].transform("first")
+    basis_ok = (m["d_open"] / o_first - 1).abs() <= 0.002
+    m["tradable"] = m["p_close"].notna() & basis_ok
+    if tier == "5m":
+        # Yahoo 5분봉은 14:55 봉(~15:00)에서 끝난다. 장마감 청산은 KRX 종가 단일가(일봉 종가)로 한다.
+        m["close_auc"] = np.where(basis_ok, m["d_close"], np.nan)
     m["hm"] = m["dt"].dt.hour * 100 + m["dt"].dt.minute
     return m, R
 

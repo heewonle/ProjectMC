@@ -124,6 +124,11 @@ def five_min_panel(d):
     b = b[(hm >= 900) & (hm <= 1515)]           # 15:15 봉 = 15:15~15:20, 동시호가 직전까지
     uni = universe(d, sorted(b["date"].unique()))
     b = b.merge(uni[["date", "code"]], on=["date", "code"])
+    # 일봉(수정주가)과 분봉(원가격) 기준이 다른 종목일 제외 + 장마감 = KRX 종가 단일가 (run_youtube와 같은 처리)
+    dd = d[["code", "date", "open", "close"]].rename(columns={"open": "d_open", "close": "close_auc"})
+    b = b.merge(dd, on=["code", "date"], how="left")
+    o_first = b.sort_values("dt").groupby(["code", "date"])["open"].transform("first")
+    b = b[(b["d_open"] / o_first - 1).abs() <= 0.002].drop(columns="d_open")
     return b.sort_values(["code", "dt"]).reset_index(drop=True), uni
 
 

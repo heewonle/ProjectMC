@@ -154,6 +154,24 @@ class Book:
         self.last_entry_hm = last_entry_hm
         self.tick = tick_size(self.O)
 
+    def limit_fill(self, sig, limit_px, wait):
+        """신호 봉 종가 확인 후 매수 지정가 limit_px를 건다. 다음 wait개 봉 안에 **지정가보다 1틱 아래로
+        거래**되면(대기열 뒤라도 확실히 체결) 그 봉에서 지정가에 체결. 반환: (체결 봉, 체결가, 원래 신호 위치)."""
+        sig = np.asarray(sig, dtype=np.int64)
+        lim = np.asarray(limit_px, float)
+        out_j, out_p, out_k = [], [], []
+        for n, (i, L) in enumerate(zip(sig, lim)):
+            z = min(self.end[i], i + wait)
+            for j in range(i + 1, z + 1):
+                if self.hm[j] > self.last_entry_hm:
+                    break
+                if self.L[j] <= L - self.tick[j]:
+                    out_j.append(j)
+                    out_p.append(min(L, self.O[j]))          # 시가가 이미 지정가 아래면 시가에 체결
+                    out_k.append(n)
+                    break
+        return np.asarray(out_j, dtype=np.int64), np.asarray(out_p), np.asarray(out_k, dtype=np.int64)
+
     def valid_entries(self, sig):
         e = sig + 1
         ok = (e <= self.end[sig]) & (self.hm[np.minimum(e, len(self.O) - 1)] <= self.last_entry_hm)
@@ -161,15 +179,16 @@ class Book:
         e = e[self.O[e] < self.plim[e]]                      # 상한가 시가는 못 산다
         return e
 
-    def run(self, e, tp, sl, tbars, slip, mode="pct", chunk=4000):
-        """e: 진입 봉 인덱스. tp/sl: 비율(mode=pct) 또는 틱 수(mode=tick). tbars: 시간청산 봉 수(None=장마감)."""
+    def run(self, e, tp, sl, tbars, slip, mode="pct", chunk=4000, ent_px=None):
+        """e: 진입 봉 인덱스. tp/sl: 비율(mode=pct) 또는 틱 수(mode=tick). tbars: 시간청산 봉 수(None=장마감).
+        ent_px: 지정가 진입처럼 진입가를 따로 줄 때(없으면 진입 봉 시가 + 슬리피지)."""
         out = []
         W = int(tbars) if tbars else int((self.end[e] - e).max() + 1)
         ar = np.arange(W)
         for s in range(0, len(e), chunk):
             ee = e[s:s + chunk]
             tk = self.tick[ee]
-            ent = self.O[ee] + slip * tk
+            ent = self.O[ee] + slip * tk if ent_px is None else np.asarray(ent_px, float)[s:s + chunk]
             if mode == "pct":
                 tp_px, sl_px = ent * (1 + tp), ent * (1 - sl)
             else:
