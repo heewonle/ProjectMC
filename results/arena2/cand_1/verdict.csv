@@ -1,0 +1,2 @@
+﻿selected_code,selected_rule,design_n,design_net_%,valid_n,valid_net_%,valid_ci_lo_%,valid_ci_hi_%,valid_p_le0,valid_h1_%,valid_h2_%,valid_sim_final,valid_sim_mdd_%,rank_rho_design_valid,n_bonf_pass_any,PASS
+229200,U2-,112,0.515200797955785,150,-0.07591361121881679,-0.37607805917127995,0.21442528023788032,0.6887,-0.04321493834773538,-0.1086122840898982,87497,-13.446660793852583,-0.10923753665689148,0,False

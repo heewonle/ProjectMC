@@ -1,0 +1,2 @@
+﻿overlap_days,corr_intraday,mean_abs_diff_%p,days_absdiff_gt_0.5%p,mean_069500_%,mean_278530_%,days_278530_open_eq_prevclose_while_069500_gap_gt_0.5%
+2141,0.9716486165313195,0.1857014765757339,141,-0.013811680647381934,-0.023052981629531684,15
