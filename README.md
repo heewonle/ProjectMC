@@ -10,6 +10,8 @@ KOSPI/KOSDAQ 가격 데이터로 단타(데이트레이딩) 기법 25종의 수�
 
 **추종 매매의 보유기간 — 추세 수명, 지수를 이기는 보유기간, 종목별 자동 측정은 [TREND_HOLDING.md](TREND_HOLDING.md)** (`trend-holding` 브랜치, `src/holding/`).
 
+**지수와 섞는 비율 — 전략 + 지수 ETF 혼합(권장 지수 60%)은 [MIX.md](MIX.md)** (`index-mix` 브랜치, `src/mix/`).
+
 ## 실행 순서
 
 ```bash

@@ -97,6 +97,7 @@ def main():
                                                 pd.Timestamp(today))
     T.kospi_regime = lambda: (True, 2500.0, 2400.0)
     T.CAP = 1_000_000
+    T.INDEX_W = 0.0
     br4 = fake_broker("live", bp=1_000_000, sellable={"X": 3})
     st4 = {"positions": {"X": 5}, "list": ["X"], "list_ym": "2026-10", "orders": []}
     T.job_rebalance(br4, st4, today)
@@ -107,6 +108,18 @@ def main():
     br5 = fake_broker("live")
     T.job_rebalance(br5, st5, _dt.date(2026, 12, 30))
     check("12월(교체 아님) → 명단 유지", st5["list"] == ["A"])
+
+    print("[지수 혼합]")
+    check("지수 0주 → 60% 만큼 매수", T.plan_index(0, 10_000.0, 1_000_000, 0.6) == ("BUY", 60))
+    check("비중 55%(띠 안) → 거래 없음", T.plan_index(55, 10_000.0, 1_000_000, 0.6) is None)
+    check("비중 75%(띠 밖) → 60% 로 매도", T.plan_index(75, 10_000.0, 1_000_000, 0.6) == ("SELL", 15))
+    T.INDEX_W, T.INDEX_SYM = 0.6, "IDX"
+    br6 = fake_broker("live", bp=1_000_000)
+    st6 = {"positions": {}, "list": ["A", "B"], "list_ym": "2026-12", "orders": []}
+    T.job_rebalance(br6, st6, _dt.date(2027, 1, 29))
+    q6 = {c: q for c, sd, q, *_ in br6.t.placed if sd == "BUY"}
+    check("빈 계좌: 지수 60주 + 종목 각 20주", q6 == {"IDX": 60, "A": 20, "B": 20})
+    T.INDEX_W = 0.0
 
     print("[가드]")
     open(T.C.KILL_FILE, "w").close()

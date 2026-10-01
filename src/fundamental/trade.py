@@ -21,7 +21,8 @@
   · 동시호가 중 매도 대금은 아직 매수가능금액이 아니다 → 매수는 현재 매수가능금액 안에서만,
     모자라면 비례 축소하고 'deferred' 로 남긴다(다음 달 재조정 때 채워진다)
 
-환경변수(.env): FUND_CAPITAL_CAP(기본 1,000,000), FUND_N(기본 20), FUND_REGIME(1), FUND_MONTHS(4,5,8,11)
+환경변수(.env): FUND_CAPITAL_CAP(기본 1,000,000), FUND_N(기본 20), FUND_REGIME(1), FUND_MONTHS(4,5,8,11),
+               FUND_INDEX_WEIGHT(0.6), FUND_INDEX_SYMBOL(278530 KODEX 200TR), FUND_INDEX_BAND(0.10)
 """
 import os, sys, json, math, datetime as _dt, traceback
 
@@ -42,6 +43,11 @@ CAP = int(os.environ.get("FUND_CAPITAL_CAP", "1000000"))
 N = int(os.environ.get("FUND_N", "20"))
 REGIME = os.environ.get("FUND_REGIME", "1") == "1"
 MONTHS = {int(x) for x in os.environ.get("FUND_MONTHS", "4,5,8,11").split(",")}
+# 지수 혼합 (MIX.md): 자금의 60% 를 지수 ETF 로, 비중이 ±10%p 벗어날 때만 맞춘다.
+# 국면 관리(50%)는 종목 몫에만 건다 — 검증한 구성 그대로.
+INDEX_W = float(os.environ.get("FUND_INDEX_WEIGHT", "0.6"))
+INDEX_SYM = os.environ.get("FUND_INDEX_SYMBOL", "278530")       # KODEX 200TR
+INDEX_BAND = float(os.environ.get("FUND_INDEX_BAND", "0.10"))
 WINDOW = ((15, 20), (15, 28))
 REBAL_BAND = 0.25          # 비중 차이가 목표의 25% 미만이면 거래하지 않는다(잔거래 비용 방지)
 
@@ -133,14 +139,35 @@ def plan_orders(target_codes, held, prices, capital, exposure, buying_power, ban
         q = held.get(c, 0)
         if w > q and (q == 0 or (w - q) * prices[c] > band * per):
             buys.append((c, w - q))
+    buys, memo = scale_buys(buys, prices, buying_power)
+    memo["per_stock"] = per
+    return sells, buys, memo
+
+
+def scale_buys(buys, prices, buying_power):
+    """매수 합계가 매수가능금액을 넘으면 비례 축소(동시호가 중 매도 대금은 아직 쓸 수 없다)."""
     need = sum(q * prices[c] for c, q in buys)
-    memo = {"per_stock": per, "need": need, "buying_power": buying_power, "scaled": 1.0}
+    memo = {"need": need, "buying_power": buying_power, "scaled": 1.0}
     if need > buying_power > 0:
         k = buying_power / need
         buys = [(c, int(q * k)) for c, q in buys]
         memo["scaled"] = k
-    buys = [(c, q) for c, q in buys if q >= 1]
-    return sells, buys, memo
+    return [(c, q) for c, q in buys if q >= 1], memo
+
+
+def plan_index(held_q, price, capital, w, band=INDEX_BAND):
+    """지수 ETF 몫: 현재 비중이 목표에서 band 넘게 벗어나면 (방향, 수량), 아니면 None."""
+    if not price or price <= 0 or capital <= 0:
+        return None
+    cur = held_q * price / capital
+    if abs(cur - w) <= band and not (w > 0 and held_q == 0):
+        return None
+    want = int(capital * w // price)
+    if want > held_q:
+        return ("BUY", want - held_q)
+    if want < held_q:
+        return ("SELL", held_q - want)
+    return None
 
 
 # ── 중개 ─────────────────────────────────────────────────────────────
@@ -219,8 +246,10 @@ def job_rebalance(b, st, today):
     ok, k, ma = kospi_regime() if REGIME else (True, None, None)
     exposure = 1.0 if ok else 0.5
     log("regime", kospi=k, ma200=ma, exposure=exposure)
-    held = {c: q for c, q in st["positions"].items() if q > 0}
-    codes = sorted(set(held) | set(st["list"]))
+    held_all = {c: q for c, q in st["positions"].items() if q > 0}
+    held_idx = held_all.get(INDEX_SYM, 0)
+    held = {c: q for c, q in held_all.items() if c != INDEX_SYM}
+    codes = sorted(set(held) | set(st["list"]) | ({INDEX_SYM} if INDEX_W > 0 else set()))
     panel_px = {}
     try:
         import study
@@ -229,14 +258,28 @@ def job_rebalance(b, st, today):
         panel_px = dict(zip(df["code"], df["px_actual"]))
     except Exception:
         pass
+    if INDEX_W > 0 and INDEX_SYM not in panel_px:
+        try:
+            from benchmarks import index_series             # siseJson 은 ETF 도 준다(키 없는 대체 가격)
+            panel_px[INDEX_SYM] = float(index_series(INDEX_SYM, start=(now() - _dt.timedelta(days=10)).strftime("%Y%m%d")).iloc[-1])
+        except Exception:
+            pass
     prices = b.prices(codes, panel_px)
-    hold_val = sum(q * (prices.get(c) or 0) for c, q in held.items())
+    hold_val = sum(q * (prices.get(c) or 0) for c, q in held_all.items())
     bp = b.buying_power()
     capital = min(CAP, hold_val + bp)
-    sells, buys, memo = plan_orders(st["list"], held, prices, capital, exposure, bp)
-    log("plan", capital=capital, held_value=hold_val, **memo, sells=sells, buys=buys)
+    sells, buys, memo = plan_orders(st["list"], held, prices, capital * (1 - INDEX_W), exposure, float("inf"))
+    ix = plan_index(held_idx, prices.get(INDEX_SYM), capital, INDEX_W) if INDEX_W > 0 else None
+    if ix and ix[0] == "SELL":
+        sells.append((INDEX_SYM, ix[1]))
+    elif ix:
+        buys.append((INDEX_SYM, ix[1]))
+    buys, m2 = scale_buys(buys, prices, bp)
+    memo.update(m2)
+    log("plan", capital=capital, held_value=hold_val, index_weight=INDEX_W, index_order=ix, **memo,
+        sells=sells, buys=buys)
     for c, q in sells:
-        q = b.sellable(c, min(q, held.get(c, 0)))          # 이 봇이 산 수량 이내
+        q = b.sellable(c, min(q, held_all.get(c, 0)))      # 이 봇이 산 수량 이내
         b.place(st, c, "SELL", q, prices.get(c), today)
     for c, q in buys:
         b.place(st, c, "BUY", q, prices.get(c), today)
