@@ -21,6 +21,7 @@ from common import get, RESULTS
 from engine import TAX, FEE_BUY, FEE_SELL
 import krx_calendar as cal
 import source
+import krx_close
 
 LIVE = source.LIVE
 URL = "https://api.finance.naver.com/siseJson.naver"
@@ -60,9 +61,18 @@ def settle(tag):
                    pick_price=r["price"], rvol=r["rvol"])
         hit_b = b[b["date"] == s]
         hit_s = b[b["date"] == e]
-        row["buy_close"] = float(hit_b["close"].iloc[0]) if len(hit_b) else np.nan
+        # 종가는 KRX 종가 단일가(Yahoo)로. 네이버 일봉 종가는 2026-09-14부터 NXT 애프터마켓
+        # 최종가라 '동시호가에 샀다면' 의 기준이 될 수 없다(krx_close.py). 시가는 네이버 = KRX 시가.
+        try:
+            kb = krx_close.krx_bars(r["code"], s, e)
+        except Exception:
+            kb = {}
+        nv_close = float(hit_b["close"].iloc[0]) if len(hit_b) else np.nan
+        row["buy_close"] = kb.get(s, nv_close)
+        row["close_src"] = "krx" if s in kb else "naver_nxt"
+        row["buy_close_naver"] = nv_close
         row["sell_open"] = float(hit_s["open"].iloc[0]) if len(hit_s) else np.nan
-        row["resume_close"] = float(hit_s["close"].iloc[0]) if len(hit_s) else np.nan
+        row["resume_close"] = kb.get(e, float(hit_s["close"].iloc[0]) if len(hit_s) else np.nan)
         recs.append(row)
     t = pd.DataFrame(recs)
     t["model_net"] = net_ret(t["buy_close"], t["sell_open"], d0.year)
@@ -85,6 +95,8 @@ def settle(tag):
                mode=meta.get("mode", "paper"),
                source=meta.get("source", "reconstructed"),
                closure_days=meta.get("closure_days"),
+               close_src=("krx" if (t["close_src"] == "krx").all() else
+                          "mixed" if (t["close_src"] == "krx").any() else "naver_nxt"),
                model_mean=float(t.loc[t["traded"], "model_net"].mean()),
                model_mean_all=float(t["model_net"].mean()))
     if "real_net" in t:

@@ -1,0 +1,11 @@
+{
+ "tag": "20260918",
+ "buy_date": "2026-09-18",
+ "resume": "2026-09-21",
+ "closure_days": 3,
+ "model_mean": 0.007823842675037588,
+ "model_mean_all": 0.0069683619043266806,
+ "source": "reconstructed",
+ "mode": "paper",
+ "note": "과거 데이터로 사후 재구성한 배관 점검 기록. 검정 표본이 아니다."
+}

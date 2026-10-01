@@ -129,7 +129,12 @@ def t_selection(full):
     x["lu"] = limit_up(x["p_close"].values, x["close"].values, x["date"].values, "KOSPI")
     got = x[~x["lu"]].sort_values("rvol", ascending=False)["code"].tolist()[:20]
     hit = sum(1 for a, b in zip(got, want) if a == b)
-    check("상위20 종목·순서 완전 일치", got == want, f"일치 {hit}/20")
+    # panel() 은 '상위20 → 상한가 제외' 라 상위20에 상한가가 있으면 want 가 20개보다 짧다.
+    # 라이브는 '상한가 제외 → 상위20'. 겹치는 앞부분이 순서까지 같으면 같은 규칙이다.
+    # (2026-10-02 KRX 종가 보정 후 9/18 의 007610 이 상한가로 바로 잡혀 want 가 19개가 됐다 —
+    #  NXT 종가 기준 전일가 3,830 이면 상한 4,975 라 4,945 마감이 상한가로 안 보였다.)
+    check("상위20 종목·순서 일치(백테스트 길이까지)", got[:len(want)] == want and len(want) >= 15,
+          f"일치 {hit}/{len(want)}")
     return c
 
 
@@ -506,13 +511,22 @@ def t_settle_guard(tmp):
     finally:
         _st.bars = real_bars
 
-    # main() 이 실제로 파일을 안 쓰는지 — 서브프로세스로 확인
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    before = os.path.exists(os.path.join(_st.LIVE, f"settle_{tag}.json"))
+    # main() 이 실제로 파일을 안 쓰는지 — 서브프로세스로 확인.
+    # **실제 기록 폴더(results/live)에서 돌리면 안 된다.** 이 검정이 매번 settle.py 를 다시 돌려
+    # 진짜 정산 기록을 덮어썼다(2026-10-02 KRX 종가 전환 때 9/23 기록이 말없이 바뀌어 발견).
+    # 선정·정산 파일을 임시 폴더로 복사해 그 안에서만 돈다.
+    import shutil
+    d2 = os.path.join(tmp, "sg_live")
+    os.makedirs(d2, exist_ok=True)
+    for f in os.listdir(_st.LIVE):
+        if f.startswith((f"select_{tag}", f"settle_{tag}")):
+            shutil.copy(os.path.join(_st.LIVE, f), d2)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PROJECTMC_LIVE_DIR=d2)
+    before = os.path.exists(os.path.join(d2, f"settle_{tag}.json"))
     r = subprocess.run([sys.executable, os.path.join(HERE, "settle.py"), tag],
                        capture_output=True, text=True, encoding="utf-8",
                        env=env, cwd=ROOT)
-    after = os.path.exists(os.path.join(_st.LIVE, f"settle_{tag}.json"))
+    after = os.path.exists(os.path.join(d2, f"settle_{tag}.json"))
     out_s = (r.stdout or "") + (r.stderr or "")
     if before:
         # 이미 정산된 날이면 이 검정은 의미가 없다 (정상 경로를 타야 한다)

@@ -5,6 +5,14 @@
  "mode": "paper",
  "source": "late",
  "closure_days": 5,
- "model_mean": 0.00995298119255165,
- "model_mean_all": 0.02793703645133176
+ "close_src": "krx",
+ "model_mean": -0.0323872517504884,
+ "model_mean_all": 0.0268105372067207,
+ "recomputed": {
+  "at": "2026-10-02",
+  "reason": "매수일 종가를 네이버(2026-09-14부터 NXT 애프터마켓 최종가) → KRX 종가 단일가(Yahoo)로 정정. RESEARCH_PLAN.md 1단계",
+  "prev_model_mean": 0.00995298119255165,
+  "prev_model_mean_all": 0.02793703645133176,
+  "prev_file": "settle_20260923_naver_nxt.json"
+ }
 }

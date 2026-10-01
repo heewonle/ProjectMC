@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import RAW_D, INTERIM
 from fetch_delisted import daily
 import krx_calendar as cal
+import krx_close
 
 LONG = os.path.join(RAW_D, "daily_long.parquet")
 FULL_START = "20150101"
@@ -63,6 +64,14 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     back = int(sys.argv[1]) if len(sys.argv) > 1 else 45
     old = pd.read_parquet(LONG)
+    # 2026-09-14 이후 종가는 KRX 종가로 보정돼 있다(krx_close.py). 새로 받는 네이버 값(NXT 최종가)과
+    # 그대로 비교하면 0.6% 차이 때문에 2천여 종목이 '수정주가 변경'으로 오인돼 매번 전체 재수집이 돈다.
+    # 비교·병합은 원래 네이버 값끼리 하고, 저장 뒤에 다시 보정한다.
+    if os.path.exists(krx_close.AUDIT):
+        a = pd.read_parquet(krx_close.AUDIT, columns=["code", "date", "naver_close"])
+        old = old.merge(a, on=["code", "date"], how="left")
+        old["close"] = old["naver_close"].fillna(old["close"]).astype(old["close"].dtype)
+        old = old.drop(columns="naver_close")
     old_max = old["date"].max()
     print(f"기존 daily_long: {len(old):,}행 / {old['code'].nunique()}종목 / ~{old_max.date()}")
 
@@ -146,6 +155,11 @@ def main():
               open(os.path.join(INTERIM, "refresh_log.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     print(f"  저장: {LONG}")
+    # NXT 오염 보정: 2026-09-14 이후 종가를 KRX 종가 단일가로 (실패해도 갱신 자체는 유지)
+    try:
+        krx_close.patch_long()
+    except Exception as e:
+        print(f"  !! KRX 종가 보정 실패 — 이 실행의 최근 종가는 NXT 최종가다: {e!r}")
 
     print()
     if cal.is_trading_day(today) and _dt.datetime.now().hour < 16:
