@@ -6,6 +6,8 @@ KOSPI/KOSDAQ 가격 데이터로 단타(데이트레이딩) 기법 25종의 수�
 
 **결과와 해석은 [REPORT.md](REPORT.md) 참조.** (이전 판본: `docs/REPORT_v8_archive.md`)
 
+**재무제표 기반 종목 선별(시장 관심 → 안정성 → 성장성 → 저평가)과 리스크 관리·자동매매는 [FUNDAMENTAL.md](FUNDAMENTAL.md)** (`fundamental` 브랜치, `src/fundamental/`).
+
 ## 실행 순서
 
 ```bash
