@@ -1,0 +1,29 @@
+{
+ "track": "C",
+ "version": 1,
+ "created_at": "2026-10-02T04:49:17+09:00",
+ "controls": [
+  {
+   "id": "C1",
+   "claim": "장중 복합신호 상위 3종목(장중 +3% 노림)은 진다",
+   "note": "src/live/track.py 가 이미 사전등록·기록 중 — results/live/track_frozen.json, 판정 21/60/120거래일"
+  },
+  {
+   "hist_mean": -0.000970972337990635,
+   "hist_sd": 0.011145331520288819,
+   "hist_n": 601,
+   "hist_t": -2.135753379740354,
+   "hist_pos_share": 0.4459234608985025,
+   "predicted_sign": -1,
+   "months_for_t165": 358.7,
+   "id": "C2",
+   "claim": "미국 S&P500 +1% 이상 다음날 KOSPI200 ETF(069500) 시가→종가 추격 매수는 진다",
+   "unit": "거래(회)",
+   "decide_at_n": 100,
+   "rule": "100회째: 평균 < 0 이면 재현, 평균 > +0.20%(과거 대비 t≈+1.8) 이면 반증, 그 사이 보류. 효과(−0.10%)가 1회 표준편차(1.1%)에 비해 작아 검정력이 낮다 — 부호 확인 수준임을 미리 적는다",
+   "cost": "왕복 수수료 0.03%, ETF 거래세 없음, 시가 = 네이버(KRX 시가), 종가 = Yahoo(KRX 종가)"
+  }
+ ],
+ "history_file": "history_C2.csv",
+ "history_digest": "2593f7c1e95fabcccb00db7783dbe8956253d61590beaf8e2995ceaef7eb8eb2"
+}

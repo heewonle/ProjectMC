@@ -163,9 +163,16 @@ def cmd_track():
     run([os.path.join(HERE, "track.py"), "daily"], "track")
     if os.path.exists(os.path.join(source.LIVE, "ALERT.md")):
         log("track: !! 사전등록 기준 충족 — results/live/ALERT.md 확인")
-    # 증명 장부(RESEARCH_PLAN.md): 수동 전진검증·토스 봇·대조군 기록을 한 장부로 이어 쓴다
-    log("track: 증명 장부 수집")
-    run([os.path.join(ROOT, "src", "proof", "collect.py")], "proof")
+    # 증명 연구(RESEARCH_PLAN.md): 트랙 B 월말 스냅샷·평가, 트랙 C 대조군, 장부 수집, 현황, 주간 커밋
+    proof = os.path.join(ROOT, "src", "proof")
+    log("track: 트랙 B (월말이면 재무 갱신·스냅샷, 그리고 평가)")
+    run([os.path.join(proof, "track_b.py"), "auto"], "proof_track_b")
+    log("track: 트랙 C 대조군")
+    run([os.path.join(proof, "controls.py")], "proof_controls")
+    log("track: 증명 장부 수집 + 현황")
+    run([os.path.join(proof, "collect.py")], "proof_collect")
+    run([os.path.join(proof, "status.py")], "proof_status")
+    run([os.path.join(proof, "publish.py")], "proof_publish")
     return 0
 
 

@@ -35,7 +35,10 @@ def main():
     if "--now" not in sys.argv and not needed(today):
         print(f"{today}: 내일이 월말 거래일이 아니다 — 건너뜀")
         return 0
-    for st in STEPS:
+    steps = STEPS
+    if "--skip-daily" in sys.argv:      # 일봉은 17:10 전진검증 refresh 가 이미 갱신했다(트랙 B 월말 스냅샷)
+        steps = [s for s in STEPS if not s[0].endswith(os.path.join("live", "refresh.py"))]
+    for st in steps:
         print(f"== {os.path.basename(st[0])} {' '.join(st[1:])}", flush=True)
         r = subprocess.run([sys.executable] + st, cwd=os.path.dirname(SRC))
         if r.returncode != 0:

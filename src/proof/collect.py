@@ -25,6 +25,8 @@ import pandas as pd         # noqa: E402
 LIVE = os.environ.get("PROJECTMC_LIVE_DIR") or os.path.join(ROOT, "results", "live")
 AUTO = os.path.join(ROOT, "results", "autotrade")
 SKIP_EVENTS = {"status", "outside-window", "not-month-end", "not-trading-day", "halted-by-stop-file"}
+PRIVATE = {"buying_power", "capital", "held_value", "cap", "cash", "account", "account_seq", "accountSeq",
+           "need", "positions", "trace"}
 
 
 def _csv_rows(p, cols=None):
@@ -99,6 +101,9 @@ def toss(path, track, system):
         if ev in SKIP_EVENTS:
             continue
         sym = e.get("symbol") or e.get("code") or ""
+        # 장부는 GitHub 에 커밋된다 — 계좌 잔고·운용 자금 같은 개인 금융정보는 넣지 않는다.
+        # 증명에 필요한 것(종목·수량·주문/체결가·모드)만 남긴다.
+        e = {k: v for k, v in e.items() if k not in PRIVATE}
         items.append(dict(track=track, system=system, kind=ev,
                           key=f"{track}:{system}:{ev}:{e.get('ts')}:{sym}:{e.get('client_order_id', '')}",
                           mode=e.get("mode"), source="realtime", payload=e))
