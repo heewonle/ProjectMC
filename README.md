@@ -12,6 +12,8 @@ KOSPI/KOSDAQ 가격 데이터로 단타(데이트레이딩) 기법 25종의 수�
 
 **지수와 섞는 비율 — 전략 + 지수 ETF 혼합(권장 지수 60%)은 [MIX.md](MIX.md)** (`index-mix` 브랜치, `src/mix/`).
 
+**주식수 결측 수정 후 세 연구 재확인 — 결론 모두 유지: [RECHECK_SHARES.md](RECHECK_SHARES.md)**
+
 ## 실행 순서
 
 ```bash

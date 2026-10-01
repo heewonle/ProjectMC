@@ -81,6 +81,24 @@ def num(s):
         return np.nan
 
 
+_EPS_BAD = ("희석", "우선주", "중단", "계속", "기타포괄", "총포괄")
+
+
+def is_eps_label(label):
+    """회사 고유 태그로 낸 기본주당이익 줄 — 항목명으로 찾는다.
+
+    KT&G 는 2022~2024 EPS 를 entity 태그로 냈다. 표준 태그만 보면 주식수(NI/EPS)가 비어
+    시가총액이 없어지고, 유동성 필터를 통과한 종목-월의 3.7% 가 유니버스에서 조용히 빠졌다.
+    '기본및희석주당이익' 처럼 기본이 함께 적힌 줄은 받는다.
+    """
+    lab = re.sub(r"[\s\d.()\[\]·:,]", "", label)
+    if "주당" not in lab or not any(k in lab for k in ("이익", "손익", "손실")):
+        return False
+    if "기본" in lab:
+        return not any(k in lab for k in ("우선주", "중단", "계속"))
+    return not any(k in lab for k in _EPS_BAD)
+
+
 def pick_cols(head, kind, q):
     """현재값·전년동기값 열 위치."""
     h = [x.strip() for x in head]
@@ -125,6 +143,8 @@ def parse_zip(path):
                     if label in names:
                         item = k + "_nm"
                         break
+            if item is None and kind == "PL" and is_eps_label(label):
+                item = "eps_nm"
             if item is None:
                 continue
             v = f[12:]
@@ -154,6 +174,10 @@ def build_long():
 def to_wide(d):
     # 결산기준일이 분기말과 어긋나는 행(결산월 변경 등)은 버린다
     d = d[d["pend"].str[5:] == d["q"].map(QEND)]
+    # 항목명 대체 EPS: 표준 태그가 없을 때만 쓰이도록 뒤에 붙인다(별도 NI·EPS 피벗보다 먼저)
+    alt = d[d["item"] == "eps_nm"].copy()
+    alt["item"] = "eps"
+    d = pd.concat([d[d["item"] != "eps_nm"], alt], ignore_index=True)
     # 주식수용: 별도재무제표의 NI·EPS. 연결 EPS 는 중단영업·지배지분 처리 때문에
     # 연결 NI 와 어긋나는 일이 잦다(풀무원 2026 연결 NI/EPS = 6,486만주, 별도 = 3,953만주(정답)).
     sep = d[~d["cons"] & d["item"].isin(["eps", "ni"])].drop_duplicates(["code", "year", "q", "item"])

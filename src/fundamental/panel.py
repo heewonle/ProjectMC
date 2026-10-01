@@ -67,7 +67,9 @@ def shares_table():
     w.loc[out, "shares_q"] = np.nan
     w["shares_q"] = w.groupby("code")["shares_q"].transform(
         lambda s: s.rolling(3, min_periods=1).median())
-    w["shares_q"] = w.groupby("code")["shares_q"].ffill(limit=4)
+    # 적자·소액 EPS 분기는 주식수를 못 구한다 → 직전 값을 최대 12개 분기(3년) 이어 쓴다.
+    # (전에는 4개 분기라, 그보다 길게 비면 시가총액이 없어져 유니버스에서 빠졌다)
+    w["shares_q"] = w.groupby("code")["shares_q"].ffill(limit=12)
     # 외국기업(코드 9xxxxx)은 USD·CNY 등으로 보고한다 → 제외
     w = w[~w["code"].str.startswith("9")]
     return w

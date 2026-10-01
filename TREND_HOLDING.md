@@ -2,6 +2,7 @@
 
 > 브랜치 `trend-holding` (fundamental에서 분기) · 코드 `src/holding/` · 결과 `results/holding/`, 그림 `results/figs/hold_*.png`
 > 2017-05 ~ 2026-08, 월말 종가 판정, 상장폐지 포함, 비용 후. 유니버스·재무 점수는 [FUNDAMENTAL.md](FUNDAMENTAL.md)와 같다.
+> **2026-10-02 재확인:** 주식수 결측(유동 종목-월 3.7%)을 고쳐 전부 다시 돌렸다. 결론은 모두 유지, 수치는 약간 바뀌었다 — [RECHECK_SHARES.md](RECHECK_SHARES.md). 본문 수치는 수정 전 값이다.
 
 ## 요약 — 질문 셋, 답 셋
 

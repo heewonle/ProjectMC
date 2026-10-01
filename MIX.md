@@ -4,6 +4,7 @@
 
 > 브랜치 `index-mix` (trend-holding에서 분기) · 코드 `src/mix/` · 결과 `results/mix/`, 그림 `results/figs/mix_1.png`
 > 2017-05 ~ 2026-08 (112개월), 월 단위, 비용 후. 앞선 연구: [FUNDAMENTAL.md](FUNDAMENTAL.md), [TREND_HOLDING.md](TREND_HOLDING.md)
+> **2026-10-02 재확인:** 주식수 결측(유동 종목-월 3.7%)을 고쳐 전부 다시 돌렸다. 결론은 모두 유지, 수치는 약간 바뀌었다 — [RECHECK_SHARES.md](RECHECK_SHARES.md). 본문 수치는 수정 전 값이다.
 
 ## 배당 포함 재계산 — 이 결과를 기준으로 본다
 

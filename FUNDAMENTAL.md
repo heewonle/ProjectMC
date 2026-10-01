@@ -2,6 +2,7 @@
 
 > 브랜치 `fundamental` (autotrade에서 분기) · 코드 `src/fundamental/` · 결과 `results/fundamental/`, 그림 `results/figs/fund_*.png`
 > 검증 구간 2017-05 ~ 2026-08 (112개월), 월 재조정, 상장폐지 종목 포함, 비용 후
+> **2026-10-02 재확인:** 주식수 결측(유동 종목-월 3.7%)을 고쳐 전부 다시 돌렸다. 결론은 모두 유지, 수치는 약간 바뀌었다 — [RECHECK_SHARES.md](RECHECK_SHARES.md). 본문 수치는 수정 전 값이다.
 
 ## 요약
 
