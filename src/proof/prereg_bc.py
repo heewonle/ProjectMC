@@ -83,7 +83,9 @@ def write(obj, name):
         print(f"{name} 이미 있음 — 사전등록은 다시 쓰지 않는다")
         return None
     body = json.dumps(obj, ensure_ascii=False, indent=1, default=float)
-    open(path, "w", encoding="utf-8").write(body)
+    # Windows 텍스트 모드는 LF 를 CRLF 로 바꿔 쓴다 → 파일 바이트가 sha256 계산 대상과 달라진다
+    # (2026-10-02 실제로 어긋나 발견). 해시를 건 파일은 항상 LF 로 쓴다.
+    open(path, "w", encoding="utf-8", newline="\n").write(body)
     sha = hashlib.sha256(body.encode("utf-8")).hexdigest()
     open(path + ".sha256", "w").write(sha + "\n")
     L.append([dict(track=obj["track"], system="research", kind="prereg", key=f"{obj['track']}:research:prereg:v{obj['version']}",
