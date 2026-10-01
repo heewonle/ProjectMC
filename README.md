@@ -8,6 +8,8 @@ KOSPI/KOSDAQ 가격 데이터로 단타(데이트레이딩) 기법 25종의 수�
 
 **재무제표 기반 종목 선별(시장 관심 → 안정성 → 성장성 → 저평가)과 리스크 관리·자동매매는 [FUNDAMENTAL.md](FUNDAMENTAL.md)** (`fundamental` 브랜치, `src/fundamental/`).
 
+**추종 매매의 보유기간 — 추세 수명, 지수를 이기는 보유기간, 종목별 자동 측정은 [TREND_HOLDING.md](TREND_HOLDING.md)** (`trend-holding` 브랜치, `src/holding/`).
+
 ## 실행 순서
 
 ```bash
