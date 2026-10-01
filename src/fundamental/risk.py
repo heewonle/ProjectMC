@@ -53,9 +53,12 @@ def kospi_daily(cal):
 
 
 def simulate(picks, sectors, px, cal, kospi, *, sector_cap=None, invvol=False,
-             regime=False, vol_target=None, stop=None, delay=0, start=None, end=None):
-    """picks: {Period ym: [codes 순위순]} → 일별 순자산 Series."""
+             regime=False, vol_target=None, stop=None, delay=0, start=None, end=None, div=None):
+    """picks: {Period ym: [codes 순위순]} → 일별 순자산 Series.
+    div: 일별 배당수익률 DataFrame(배당락일에 값) — 주면 총수익(가격+배당)으로 계산 (MIX.md §배당)."""
     rets = px.pct_change()
+    if div is not None:
+        rets = rets + div.reindex_like(rets).fillna(0)      # 가격이 없는 날(NaN)은 그대로 NaN
     vol60 = rets.rolling(60, min_periods=40).std()
     ma200 = kospi.rolling(200, min_periods=150).mean()
     ym_last = pd.Series(cal, index=cal).groupby(cal.to_period("M")).max()

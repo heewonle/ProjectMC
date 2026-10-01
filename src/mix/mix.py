@@ -21,6 +21,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from streams import load, OUT        # noqa: E402
 
 SPLIT = pd.Period("2021-12", "M")
+# --tr: 배당 포함 총수익 — 전략은 DART 배당 복원(dividends.py), 지수는 KODEX 200(분배금 반영) = KOSPI200 TR
+TR = "--tr" in sys.argv
+IDX = "KOSPI200 TR" if TR else "KOSPI"
+STRATS = ("재무모델 TR", "재무+추세6M TR", "재무모델(국면X) TR") if TR else ("재무모델", "재무+추세6M", "재무모델(국면X)")
+SUF = "_tr" if TR else ""
 COST = 0.0022 + 0.0006
 WS = [round(x, 1) for x in np.arange(0, 1.01, 0.1)]
 HALVES = (("전체", slice(None)), ("설계 2017-21", slice(None, SPLIT)), ("검증 2022-26", slice(SPLIT + 1, None)))
@@ -73,14 +78,14 @@ def fixed_grid(d, strat):
     rows = []
     for rb in ("M", "Q", "Y", "B"):
         for w in WS:
-            r = mix(d[strat], d["KOSPI"], w, rb)
+            r = mix(d[strat], d[IDX], w, rb)
             for h, sl in HALVES:
-                rows.append(dict(전략=strat, 재조정=rb, 지수비중=w, 구간=h, **metrics(r.loc[sl], d["KOSPI"].loc[sl])))
+                rows.append(dict(전략=strat, 재조정=rb, 지수비중=w, 구간=h, **metrics(r.loc[sl], d[IDX].loc[sl])))
     return pd.DataFrame(rows)
 
 
 def dynamic(d, strat):
-    s, k = d[strat], d["KOSPI"]
+    s, k = d[strat], d[IDX]
     rows, curves = [], {}
 
     def trail(x, L):
@@ -108,7 +113,8 @@ def main():
     d = load()
     print(f"{d.index.min()} ~ {d.index.max()} ({len(d)}개월)")
     allg, alld = [], []
-    for strat in ("재무모델", "재무+추세6M", "재무모델(국면X)"):
+    print(f"지수 = {IDX}")
+    for strat in STRATS:
         g = fixed_grid(d, strat)
         allg.append(g)
         m = g[g["재조정"] == "M"]
@@ -132,8 +138,8 @@ def main():
         print(dy.pivot(index="규칙", columns="구간", values=["연환산", "샤프", "코스피초과_연"]).round(3).to_string())
         print("  재조정 주기 비교 (지수 50%, 전체):")
         print(g[(g["지수비중"] == 0.5) & (g["구간"] == "전체")].set_index("재조정")[["연환산", "샤프", "MDD"]].round(3).to_string())
-    pd.concat(allg).to_csv(os.path.join(OUT, "mix_fixed.csv"), index=False, encoding="utf-8-sig")
-    pd.concat(alld).to_csv(os.path.join(OUT, "mix_dynamic.csv"), index=False, encoding="utf-8-sig")
+    pd.concat(allg).to_csv(os.path.join(OUT, f"mix_fixed{SUF}.csv"), index=False, encoding="utf-8-sig")
+    pd.concat(alld).to_csv(os.path.join(OUT, f"mix_dynamic{SUF}.csv"), index=False, encoding="utf-8-sig")
 
 
 if __name__ == "__main__":

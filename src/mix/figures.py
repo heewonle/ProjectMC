@@ -16,9 +16,10 @@ plt.rcParams["figure.dpi"] = 130
 FIG = os.path.join(os.path.dirname(OUT), "figs")
 
 
-def main():
-    g = pd.read_csv(os.path.join(OUT, "mix_fixed.csv"))
-    g = g[(g["전략"] == "재무모델") & (g["재조정"] == "M")]
+def main(tr=False):
+    suf, strat, idx = ("_tr", "재무모델 TR", "KOSPI200 TR") if tr else ("", "재무모델", "KOSPI")
+    g = pd.read_csv(os.path.join(OUT, f"mix_fixed{suf}.csv"))
+    g = g[(g["전략"] == strat) & (g["재조정"] == "M")]
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
     for h, st in (("설계 2017-21", "o-"), ("검증 2022-26", "s-"), ("전체", "k^--")):
         x = g[g["구간"] == h]
@@ -33,8 +34,8 @@ def main():
         a.grid(alpha=.25)
     axes[0].legend(fontsize=8)
     d = load()
-    for w, lab in ((0, "재무모델 100%"), (0.6, "재무모델 40% + 지수 60%"), (1, "KOSPI 100%")):
-        r = mix(d["재무모델"], d["KOSPI"], w, "B")
+    for w, lab in ((0, "재무모델 100%"), (0.6, "재무모델 40% + 지수 60%"), (1, f"{idx} 100%")):
+        r = mix(d[strat], d[idx], w, "B")
         eq = (1 + r).cumprod()
         axes[2].plot(eq.index.to_timestamp(), eq, label=lab, lw=1.4)
     axes[2].set_yscale("log")
@@ -43,10 +44,14 @@ def main():
     axes[2].legend(fontsize=8)
     axes[2].grid(alpha=.25)
     fig.tight_layout()
-    fig.savefig(os.path.join(FIG, "mix_1.png"))
+    if tr:
+        fig.suptitle("배당 포함 (전략: DART 배당 복원, 지수: KOSPI200 TR)", fontsize=10)
+        fig.tight_layout()
+    name = "mix_2_tr.png" if tr else "mix_1.png"
+    fig.savefig(os.path.join(FIG, name))
     plt.close(fig)
-    print("results/figs/mix_1.png")
+    print("results/figs/" + name)
 
 
 if __name__ == "__main__":
-    main()
+    main("--tr" in sys.argv)

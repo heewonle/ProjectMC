@@ -18,7 +18,7 @@ from common import INTERIM, RESULTS     # noqa: E402
 
 OUT = os.path.join(RESULTS, "mix")
 os.makedirs(OUT, exist_ok=True)
-CACHE = os.path.join(INTERIM, "mix_streams.parquet")
+CACHE = os.path.join(INTERIM, "mix_streams_v2.parquet")
 
 
 def build():
@@ -34,18 +34,44 @@ def build():
     last = cal[cal <= pd.Timestamp("2026-08-31")][-1]
     study.N_HOLD_RISK = 50
     picks = rb.model_picks(p, 50, months={4, 5, 8, 11})
+    import dividends
+    from benchmarks import index_series
+    DY = dividends.load()
+    # 일별 배당: 배당락 월의 마지막 거래일에 얹는다(12월 결산배당의 배당락은 연말 직전 거래일)
+    last_day = pd.Series(cal, index=cal).groupby(cal.to_period("M")).max()
+    div_d = DY.copy()
+    div_d.index = [last_day.get(ym, pd.NaT) for ym in DY.index]
+    div_d = div_d[div_d.index.notna()]
     out = {}
     for name, reg in (("재무모델", True), ("재무모델(국면X)", False)):
-        nav = risk.simulate(picks, sectors, px, cal, k, regime=reg, start=first, end=last)
-        out[name] = nav.groupby(nav.index.to_period("M")).last().pct_change()
+        for tr, dv in (("", None), (" TR", div_d)):
+            nav = risk.simulate(picks, sectors, px, cal, k, regime=reg, start=first, end=last, div=dv)
+            out[name + tr] = nav.groupby(nav.index.to_period("M")).last().pct_change()
     kk = k.loc[first:last]
     out["KOSPI"] = kk.groupby(kk.index.to_period("M")).last().pct_change()
+    # 지수 총수익: 네이버 KODEX 200(069500) 일봉은 분배금이 반영돼 KODEX 200TR(278530)과
+    # 해마다 0.1~0.4%p 안에서 같다(2018~2026 대조). 2015 년부터 있어 전 구간을 덮는다. 운용보수 포함.
+    e = index_series("069500", start="20150101").loc[first:last]
+    out["KOSPI200 TR"] = e.groupby(e.index.to_period("M")).last().pct_change()
     m = D.mats()
     q = D.entries()
     mask = (q["bcd_rank"] >= 0.8) & (q["trend"] == 1)
-    r = horizon.jt(q, m, 6, mask)["net"]
-    r.index = r.index + 1                     # 구성월 → 결과월
-    out["재무+추세6M"] = r
+    for tr in ("", " TR"):
+        mm = dict(m)
+        if tr:
+            mm["MR"] = m["MR"] + DY.reindex(index=m["MR"].index, columns=m["MR"].columns).fillna(0)
+        r = horizon.jt(q, mm, 6, mask)["net"]
+        r.index = r.index + 1                 # 구성월 → 결과월
+        out["재무+추세6M" + tr] = r
+    # 참고: 유니버스 동일가중(가격 / 총수익)
+    uni = q.groupby("ym")["fwd"].mean()
+    uni.index = uni.index + 1
+    out["유니버스EW"] = uni
+    dq = q[["ym", "code"]].copy()
+    dq["dy"] = DY.stack().reindex(list(zip(dq["ym"] + 1, dq["code"]))).fillna(0).values
+    ud = dq.groupby("ym")["dy"].mean()
+    ud.index = ud.index + 1
+    out["유니버스EW TR"] = uni + ud.reindex(uni.index).fillna(0)
     df = pd.DataFrame(out).dropna()
     df.index = df.index.astype(str)
     df.to_parquet(CACHE)
