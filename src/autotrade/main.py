@@ -80,6 +80,14 @@ class Broker:
     def capital(self):
         if self.t is None:
             return C.OFFLINE_CAPITAL
+        if not self.live_orders:
+            # dry: 실제 잔고가 아니라 계획 금액으로 '냈을 주문'을 만든다. 예수금이 0인 계좌로 dry 를 돌리면
+            # 주문 기록이 통째로 비어 증명용 dry 기록이 안 쌓인다(2026-10-02 발견). 실제 잔고는 로그에만 남긴다.
+            try:
+                log("dry-capital", planned=C.OFFLINE_CAPITAL, real_buying_power=self.t.buying_power_krw())
+            except Exception:
+                pass
+            return min(C.OFFLINE_CAPITAL, C.CAPITAL_CAP)
         return min(self.t.buying_power_krw(), C.CAPITAL_CAP)
 
     def price(self, symbol, fallback=None):

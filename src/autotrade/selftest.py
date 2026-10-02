@@ -61,6 +61,8 @@ def run():
 
     # 1) dry 흐름: 휴장 전날 코어 매수 → 재개일 시가 매도 + 위성 신호 → 09:02 로 미룸 → 종가 청산
     C.MODE = "dry"
+    # .env 의 실제 배분(예: 70만원)과 무관하게 검사한다 — 기대값이 100만원 기준으로 짜여 있다
+    C.OFFLINE_CAPITAL, C.CAPITAL_CAP, C.MAX_ORDER_KRW = 1_000_000, 1_000_000, 1_100_000
     fake_pick([{"code": "111111", "name": "A", "price": 10000.0, "rvol": 5.0, "rank": 1},
                {"code": "222222", "name": "B", "price": 20000.0, "rvol": 4.0, "rank": 2}])
     C.CORE_SLOTS = 2

@@ -193,7 +193,16 @@ class Broker:
         return {c: got.get(c, fallback.get(c)) for c in codes}
 
     def buying_power(self):
-        return CAP if self.t is None else self.t.buying_power_krw()
+        if self.t is None:
+            return CAP
+        if not self.live:
+            # dry: 계획 금액으로 '냈을 주문'을 만든다(예수금 0 계좌에서 기록이 비지 않게). 실제 잔고는 로그에만.
+            try:
+                log("dry-capital", planned=CAP, real_buying_power=self.t.buying_power_krw())
+            except Exception:
+                pass
+            return CAP
+        return self.t.buying_power_krw()
 
     def sellable(self, code, want):
         return want if self.t is None else min(want, self.t.sellable(code))

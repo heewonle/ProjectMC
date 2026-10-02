@@ -26,7 +26,7 @@ LIVE = os.environ.get("PROJECTMC_LIVE_DIR") or os.path.join(ROOT, "results", "li
 AUTO = os.path.join(ROOT, "results", "autotrade")
 SKIP_EVENTS = {"status", "outside-window", "not-month-end", "not-trading-day", "halted-by-stop-file"}
 PRIVATE = {"buying_power", "capital", "held_value", "cap", "cash", "account", "account_seq", "accountSeq",
-           "need", "positions", "trace"}
+           "need", "positions", "trace", "real_buying_power", "planned"}
 
 
 def _csv_rows(p, cols=None):
