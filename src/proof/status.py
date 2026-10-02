@@ -46,21 +46,29 @@ def track_a():
                ", ".join(f"{k} {v}" for k, v in th.items()))
     out += ["", "| 매매일 | 모드 | 출처 | 휴장 | 모델 수익 | 실제 수익 | 매수 슬리피지 | 추적오차 | 종가 출처 |",
             "|---|---|---|---|---|---|---|---|---|"]
-    n_live = 0
+    n_live = n_rt = 0
     for p in sorted(glob.glob(os.path.join(LIVE, "settle_*.json"))):
         if p.endswith("_naver_nxt.json"):
             continue
         j = json.load(open(p, encoding="utf-8"))
         if j.get("mode") == "live" and j.get("source") == "realtime" and "real_mean" in j:
             n_live += 1
+        if j.get("source") == "realtime":
+            n_rt += 1
         rv = " (정정)" if j.get("recomputed") else ""
         out.append(f"| {j.get('buy_date')} | {j.get('mode')} | {j.get('source')} | {j.get('closure_days')} | "
                    f"{fmt(j.get('model_mean'), True)}{rv} | {fmt(j.get('real_mean'), True)} | "
                    f"{fmt(j.get('buy_slip'), True)} | {fmt(j.get('track_err'), True)} | {j.get('close_src', 'naver_nxt')} |")
     pending = [os.path.basename(p)[7:15] for p in glob.glob(os.path.join(LIVE, "select_*.json"))
                if not os.path.exists(os.path.join(LIVE, f"settle_{os.path.basename(p)[7:15]}.json"))]
-    out += ["", f"실전·실시간·체결 기록이 있는 회차: **{n_live}** — T1·T2 판정 5회차, T3 판정 9회차"
-            + (f" / 정산 대기: {', '.join(sorted(pending))}" if pending else ""), ""]
+    lv = os.path.join(LIVE, "live_dates.txt")
+    live_on = any(l.split("#")[0].strip() for l in open(lv, encoding="utf-8")) if os.path.exists(lv) else False
+    out += ["",
+            ("**기록 전용 운영 중** (실제 매매 없음 — RESEARCH_PLAN.md '기록 전용 운영'). "
+             "T1 체결 충실도·T3 추적오차는 실주문이 생길 때까지 **보류**." if not live_on and n_live == 0 else
+             f"실전·실시간·체결 기록이 있는 회차: **{n_live}** — T1 판정 5회차, T3 판정 9회차"),
+            f"실시간 선정 회차(T2 선정 재현성 대상): **{n_rt}** / 판정 5회차"
+            + (f" · 정산 대기: {', '.join(sorted(pending))}" if pending else ""), ""]
     return out
 
 
