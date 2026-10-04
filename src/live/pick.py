@@ -87,16 +87,28 @@ def lag_minutes(asof, run_at):
 
 
 def snapshot(market, page_size=100):
-    """네이버 시가총액 API 전수 스냅샷. 장중 실시간 거래대금을 준다."""
-    rows, page = [], 1
-    while True:
-        j = get(URL.format(market), params={"page": page, "pageSize": page_size}).json()
-        st = j.get("stocks") or []
-        rows += st
-        total = int(j.get("totalCount") or 0)
-        if not st or len(rows) >= total or page > 60:
+    """네이버 시가총액 API 전수 스냅샷. 장중 실시간 거래대금을 준다.
+
+    시가총액 순 페이지라 장중에 순위가 움직이면 페이지 경계에서 종목이 빠지거나 겹친다
+    (2026-10-02 15:10 수동 선정 3위 097800 이 15:12 봇 선정에서 사라졌다). 종목코드로 합치고,
+    totalCount 에 못 미치면 다시 훑어 빠진 종목을 채운다.
+    """
+    seen, total, passes = {}, 0, 0
+    while passes < 3:
+        passes += 1
+        page = 1
+        while True:
+            j = get(URL.format(market), params={"page": page, "pageSize": page_size}).json()
+            st = j.get("stocks") or []
+            for s in st:
+                seen[str(s.get("itemCode"))] = s      # 나중 값(더 최근)으로 덮는다
+            total = int(j.get("totalCount") or 0)
+            if not st or page * page_size >= total or page > 60:
+                break
+            page += 1
+        if len(seen) >= total:
             break
-        page += 1
+    rows = list(seen.values())
     df = pd.DataFrame(rows)
     num = lambda s: pd.to_numeric(s.astype(str).str.replace(",", ""), errors="coerce")
     out = pd.DataFrame({

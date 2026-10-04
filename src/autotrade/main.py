@@ -219,8 +219,11 @@ def job_select(b, st, today):
     cands = pool[["code", "name", "price", "rvol", "rank"]].to_dict("records")
     st["pending"]["core_candidates"] = {"date": str(today), "capital": cap, "items": cands,
                                         "source": pick.classify(meta.get("asof"), meta["today"], meta.get("run_at"))}
+    # 후보 전체(순위·rvol)와 기준 시각을 남긴다 — 수동 선정과 어긋날 때 사후에 원인을 가릴 수 있게
     log("core-candidates", n=len(cands), capital=cap, top=[c["code"] for c in cands[:C.CORE_SLOTS]],
-        source=st["pending"]["core_candidates"]["source"])
+        source=st["pending"]["core_candidates"]["source"], asof=meta.get("asof"), run_at=meta.get("run_at"),
+        pool_n=meta.get("pool_n"),
+        items=[[c["code"], int(c["rank"]), round(float(c["rvol"]), 3)] for c in cands])
 
 
 def job_preclose(b, st, today):

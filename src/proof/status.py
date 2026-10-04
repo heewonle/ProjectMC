@@ -69,7 +69,30 @@ def track_a():
              f"실전·실시간·체결 기록이 있는 회차: **{n_live}** — T1 판정 5회차, T3 판정 9회차"),
             f"실시간 선정 회차(T2 선정 재현성 대상): **{n_rt}** / 판정 5회차"
             + (f" · 정산 대기: {', '.join(sorted(pending))}" if pending else ""), ""]
-    return out
+    return out + bot_vs_manual()
+
+
+def bot_vs_manual(k=3):
+    """같은 날 수동 선정(15:10)과 토스 봇 선정(15:12)의 상위 k 겹침 — 자동매매 경로가 연구 규칙을 재현하는지."""
+    p = os.path.join(ROOT, "results", "autotrade", "ledger.jsonl")
+    if not os.path.exists(p):
+        return []
+    bot = {}
+    for l in open(p, encoding="utf-8"):
+        if '"core-candidates"' in l:
+            e = json.loads(l)
+            bot[e["ts"][:10]] = e.get("top") or []
+    rows = ["| 날짜 | 수동 상위 | 봇 상위 | 상위3 겹침 |", "|---|---|---|---|"]
+    for d, top in sorted(bot.items()):
+        f = os.path.join(LIVE, f"select_{d.replace('-', '')}.csv")
+        if not os.path.exists(f):
+            continue
+        man = pd.read_csv(f, dtype={"code": str})["code"].str.zfill(6).tolist()
+        ov = len(set(man[:k]) & set(top[:k])) / k
+        rows.append(f"| {d} | {', '.join(man[:k])} | {', '.join(top[:k])} | {ov:.2f} |")
+    if len(rows) == 2:
+        return []
+    return ["수동 선정 vs 토스 봇 선정 (사전등록 T2 기준 상위3 겹침 ≥ 0.67):", ""] + rows + [""]
 
 
 def track_b():
