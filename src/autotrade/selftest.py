@@ -98,6 +98,17 @@ def run():
     assert not M.held(st, "sat") and not [p for p in st["positions"] if p["status"] in ("OPENING", "CLOSING")]; n += 1
     S.satellite = orig
 
+    # 1b) dry + 토스 연결(실계좌 비어 있음): 매도가능 0 이어도 dry 매도는 기록돼야 한다(2026-10-06 버그)
+    ft0 = FakeToss(bp=0, sellable={"111111": 0, "222222": 0})
+    b = mk_broker("dry", ft0)
+    st = {"positions": [{"leg": "core", "symbol": "111111", "qty": 5, "entry_date": str(D1), "entry_price": 10000.0,
+                         "status": "HELD"}], "orders": [], "pending": {}}
+    S.satellite = lambda today, th, rf: {"fire": False, "trade": False}
+    M.job_premarket(b, st, D2)
+    S.satellite = orig
+    assert [(o["symbol"], o["qty"], o["status"]) for o in st["orders"]] == [("111111", 5, "SIMULATED")]; n += 1
+    assert not ft0.placed; n += 1                                        # dry 는 실주문 없음
+
     # 2) small 모드(실주문 경로, 가짜 API): 1주, 상한가 제외, 상한, 거부 처리, 봇 수량만 매도
     C.MODE = "small"
     ft = FakeToss(prices={"111111": 10000.0, "222222": 20000.0, "333333": 5000.0},

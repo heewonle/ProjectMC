@@ -67,12 +67,20 @@ class Broker:
     def __init__(self):
         self.t = None
         if C.has_credentials():
-            self.t = Toss(C.CLIENT_ID, C.CLIENT_SECRET, C.ACCOUNT_SEQ, C.TOKEN_PATH)
-            if self.t.account_seq is None:
-                acc = [a for a in self.t.accounts() if a.get("accountType") == "BROKERAGE"]
-                if len(acc) != 1:
-                    raise RuntimeError(f"종합매매 계좌가 {len(acc)}개 — .env 에 TOSS_ACCOUNT_SEQ 를 지정할 것")
-                self.t.account_seq = acc[0]["accountSeq"]
+            try:
+                self.t = Toss(C.CLIENT_ID, C.CLIENT_SECRET, C.ACCOUNT_SEQ, C.TOKEN_PATH)
+                if self.t.account_seq is None:
+                    acc = [a for a in self.t.accounts() if a.get("accountType") == "BROKERAGE"]
+                    if len(acc) != 1:
+                        raise RuntimeError(f"종합매매 계좌가 {len(acc)}개 — .env 에 TOSS_ACCOUNT_SEQ 를 지정할 것")
+                    self.t.account_seq = acc[0]["accountSeq"]
+            except Exception as e:
+                # dry 기록은 토스 접속에 기대지 않는다 — 공인 IP 가 허용 목록 밖이면 403 ip-not-allowed 로
+                # 봇이 통째로 멈췄다(2026-10-06). dry 는 오프라인(조회 없이 계획값)으로 계속, 실주문은 멈춘다.
+                if C.MODE in ("small", "live"):
+                    raise
+                log("toss-unavailable", error=repr(e)[:200])
+                self.t = None
         self.live_orders = C.MODE in ("small", "live") and self.t is not None
         if C.MODE in ("small", "live") and self.t is None:
             raise RuntimeError(f"TRADE_MODE={C.MODE} 인데 API 키가 없다")
@@ -93,15 +101,26 @@ class Broker:
     def price(self, symbol, fallback=None):
         if self.t is None:
             return fallback
-        return self.t.prices([symbol]).get(symbol, fallback)
+        try:
+            return self.t.prices([symbol]).get(symbol, fallback)
+        except Exception:
+            if self.live_orders:
+                raise
+            return fallback                                  # dry: 조회 실패는 계획값으로
 
     def upper_limit(self, symbol):
         if self.t is None:
             return None
-        return self.t.price_limits(symbol)[0]
+        try:
+            return self.t.price_limits(symbol)[0]
+        except Exception:
+            if self.live_orders:
+                raise
+            return None
 
     def sellable(self, symbol, want):
-        if self.t is None:
+        # dry 포지션은 실계좌에 없다 — 실계좌 매도가능 수량(0)을 물으면 dry 매도가 전부 건너뛰어진다(2026-10-06)
+        if self.t is None or not self.live_orders:
             return want
         return min(want, self.t.sellable(symbol))
 
