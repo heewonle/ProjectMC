@@ -141,6 +141,15 @@ def run():
     assert M.guard("close", D1, force=True) is False; n += 1
     os.remove(C.KILL_FILE)
     assert M.guard("close", _dt.date(2026, 10, 3), force=True) is False; n += 1        # 토요일
+    # 놓친 08:35(PC 꺼짐): dry 는 같은 날 늦게 실행하고 late 표시, 실주문 모드는 건너뛴다
+    _now = M.now
+    M.now = lambda: _dt.datetime(2026, 10, 6, 10, 28, tzinfo=M.KST)
+    assert M.guard("premarket", D2, force=False) is True and M.LATE; n += 1
+    M.LATE = False
+    C.MODE = "small"
+    assert M.guard("premarket", D2, force=False) is False and not M.LATE; n += 1
+    assert M.guard("close", D2, force=False) is False; n += 1
+    M.now = _now
     C.MODE = "live"
     try:
         M.guard("close", D1, force=True); ok = False

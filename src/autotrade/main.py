@@ -135,6 +135,8 @@ class Broker:
         coid = f"{today.strftime('%Y%m%d')}-{job}-{leg}-{symbol}-{side}"[:36]
         rec = {"date": str(today), "job": job, "leg": leg, "symbol": symbol, "side": side, "qty": int(qty),
                "tif": tif, "ref_price": ref_price, "client_order_id": coid, "status": "PENDING", "order_id": None}
+        if LATE:
+            rec["late"] = True
         if self.live_orders:
             try:
                 r = self.t.place(symbol, side, qty, "MARKET", tif, client_order_id=coid)
@@ -150,6 +152,9 @@ class Broker:
 
 # ── 공통 검사 ─────────────────────────────────────────────────────────
 
+LATE = False                 # 이번 실행이 시간 창을 놓친 dry 지연 실행인가
+
+
 def guard(job, today, force):
     if os.path.exists(C.KILL_FILE) and job not in ("status", "report", "reconcile"):
         log("halted-by-stop-file", job=job)
@@ -163,6 +168,13 @@ def guard(job, today, force):
         return True
     (h1, m1), (h2, m2) = WINDOWS[job]
     t = now()
+    if (job == "premarket" and C.MODE == "dry" and t.date() == today and (t.hour, t.minute) > (h2, m2)):
+        # PC 가 꺼져 있어 08:35 를 놓쳤다(2026-10-12, 10-19 — 시작 메뉴 전원 끄기, 예약 작업이 못 깨운다).
+        # dry 는 같은 날 늦게라도 '그날 시가 매도'를 기록하고 late 표시를 붙인다. 실주문은 시간 창 밖이면 안 낸다.
+        global LATE
+        LATE = True
+        log("late-run", job=job, now=t.isoformat(timespec="seconds"), window=f"{h1:02d}:{m1:02d}-{h2:02d}:{m2:02d}")
+        return True
     if t.date() != today or not ((h1, m1) <= (t.hour, t.minute) <= (h2, m2)):
         log("outside-window", job=job, now=t.isoformat(timespec="seconds"), window=f"{h1:02d}:{m1:02d}-{h2:02d}:{m2:02d}")
         return False
