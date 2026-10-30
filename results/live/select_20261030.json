@@ -1,0 +1,15 @@
+{
+ "today": "2026-10-30",
+ "is_signal": true,
+ "closure_days": 3,
+ "resume": "2026-11-02",
+ "data_last": "2026-10-29",
+ "prev_trading": "2026-10-29",
+ "asof": "2026-10-30T15:10:00+09:00",
+ "run_at": "2026-10-30T15:10:13+09:00",
+ "lag_min": 0.21666666666666667,
+ "status": "OPEN",
+ "pool_n": 643,
+ "mode": "paper",
+ "source": "realtime"
+}
