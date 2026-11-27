@@ -1,0 +1,11 @@
+{
+ "tag": "20261120",
+ "buy_date": "2026-11-20",
+ "resume": "2026-11-23",
+ "mode": "paper",
+ "source": "realtime",
+ "closure_days": 3,
+ "close_src": "krx",
+ "model_mean": -9.059985125755196e-06,
+ "model_mean_all": -0.018803774766906506
+}
