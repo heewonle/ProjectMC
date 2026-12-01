@@ -21,3 +21,6 @@ desktop.ini
 # 자동매매 비밀값·계좌 기록 (절대 커밋하지 않는다)
 .env
 results/autotrade/
+
+# 에이전트 작업 트리 (레포 안에 생기지만 레포의 일부가 아니다)
+.claude/
